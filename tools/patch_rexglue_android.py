@@ -700,5 +700,30 @@ patch(
     "Install a CMake config for the Android fmt archive",
 )
 
+# libmain.so holds a single app. Upstream selects the multi-app registry on
+# Android, but its SDL entry point calls GetWindowedAppCreator().
+patch(
+    "include/rex/ui/windowed_app.h",
+    "// DragonLR Android: libmain.so holds a single app, so it registers it with\n"
+    "// GetWindowedAppCreator(), like the desktop executables.\n",
+    "#if REX_PLATFORM_ANDROID\n"
+    "// Multiple apps in a single library instead of separate executables.\n"
+    "#define XE_UI_WINDOWED_APPS_IN_LIBRARY 1\n"
+    "#endif\n",
+    "single windowed app on Android",
+)
+
+# SDLActivity looks up SDL_main in libmain.so; SDL_main.h renames and exports main().
+patch(
+    "src/ui/windowed_app_main_sdl.cpp",
+    "#include <rex/ui/windowed_app_context_sdl.h>\n"
+    "\n"
+    "#if REX_PLATFORM_ANDROID\n"
+    "#include <SDL3/SDL_main.h>\n"
+    "#endif\n",
+    "#include <rex/ui/windowed_app_context_sdl.h>\n",
+    "export SDL_main on Android",
+)
+
 print(f"Applied Android CMake/window/timer/fiber/filesystem compatibility patches to {root}")
 
