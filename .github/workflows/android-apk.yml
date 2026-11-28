@@ -1,14 +1,22 @@
-# TEMPLATE. Copy to .github/workflows/android-apk.yml in a PRIVATE repository
-# that also holds dbz3-generated-us.zip at its root.
-# The zip and the APK contain code recompiled from the game executable:
-# never put them in a public repository.
-name: DragonLR Android APK (private)
+# Builds the debug APK in this public repository without publishing game code.
+#  - The recompiled sources are read from a PRIVATE repository.
+#  - The APK goes to a release of that private repository, never to a public artifact.
+#  - Compiler output is hidden here and saved to logs/ in the private repository.
+# Needs the secret PRIVATE_REPO_TOKEN (fine-grained, that repository only, Contents: read and write).
+# Never add a pull_request trigger, and never upload the build outputs from this workflow.
+name: Android APK (private output)
 
 on:
   workflow_dispatch:
   push:
+    branches: [android-build]
     paths:
-      - 'dbz3-generated-us.zip'
+      - 'patches/rexglue-sdk/**'
+      - 'tools/patch_rexglue_android.py'
+      - 'platform/android/**'
+      - 'android/**'
+      - 'src/**'
+      - 'CMakeLists.txt'
       - '.github/workflows/android-apk.yml'
 
 concurrency:
@@ -18,10 +26,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  PRIVATE_REPO: SCPMisakiStar/DragonLR-private
+
 jobs:
   build-apk:
-    # Does nothing if this repository is public.
-    if: ${{ github.event.repository.private }}
+    if: github.repository == 'SCPMisakiStar/DragonLR'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     defaults:
@@ -31,13 +41,22 @@ jobs:
       - name: Check out DragonLR
         uses: actions/checkout@v4
         with:
-          repository: SCPMisakiStar/DragonLR
-          ref: android-build
           path: dragonlr
+
+      - name: Check that the output repository is private
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "::error::Missing secret PRIVATE_REPO_TOKEN"; exit 1; }
+          test "$(gh api "repos/$PRIVATE_REPO" --jq .private)" = "true" || { echo "::error::$PRIVATE_REPO is not private or not readable"; exit 1; }
 
       - name: Check out the private game code
         uses: actions/checkout@v4
         with:
+          repository: ${{ env.PRIVATE_REPO }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
           path: private
 
       - name: Add generated sources
@@ -60,6 +79,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+          # This build compiles game-derived code: keep nothing in the public cache.
+          cache-disabled: true
+          add-job-summary: never
 
       - name: Install Android NDK
         uses: android-actions/setup-android@v3
@@ -114,29 +136,45 @@ jobs:
         run: cmake --install out/build/android-sdk-arm64
 
       - name: Build DragonLR Android debug APK
-        run: gradle -p android assembleDebug --no-daemon --stacktrace
+        id: apk
+        shell: bash
+        run: |
+          if gradle -p android assembleDebug --no-daemon --stacktrace > "$RUNNER_TEMP/build.log" 2>&1; then
+            echo "Build succeeded."
+          else
+            echo "::error::Build failed. Full log: logs/ in the private repository."
+            grep -E '^> Task .* FAILED$' "$RUNNER_TEMP/build.log" || true
+            exit 1
+          fi
 
       - name: Verify ARM64 outputs
         shell: bash
         run: |
-          find rexglue-android -type f -name '*.so' -print
-          test -n "$(find rexglue-android -type f -name 'librexruntime.so' -print -quit)"
-          test -n "$(find rexglue-android -type f -name 'librexgpu-xenos.so' -print -quit)"
-          test -n "$(find rexglue-android -type f -name 'libSDL3.so' -print -quit)"
-          file "$(find rexglue-android -type f -name 'librexruntime.so' -print -quit)" | grep -q 'ARM aarch64'
-          file "$(find rexglue-android -type f -name 'librexgpu-xenos.so' -print -quit)" | grep -q 'ARM aarch64'
-          file "$(find rexglue-android -type f -name 'libSDL3.so' -print -quit)" | grep -q 'ARM aarch64'
           APK="$(find android/app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
           test -n "$APK"
           for LIB in libmain.so librexgpu-xenos.so librexruntime.so libSDL3.so libc++_shared.so; do
-            unzip -p "$APK" "lib/arm64-v8a/$LIB" > "/tmp/$LIB"
-            test -s "/tmp/$LIB"
-            file "/tmp/$LIB" | grep -q 'ARM aarch64'
+            unzip -p "$APK" "lib/arm64-v8a/$LIB" > "$RUNNER_TEMP/$LIB"
+            file "$RUNNER_TEMP/$LIB" | grep -q 'ARM aarch64'
           done
 
-      - name: Upload DragonLR Android debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: dragonlr-android-arm64-debug-apk
-          path: dragonlr/android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+      - name: Save the build log to the private repository
+        if: ${{ !cancelled() && steps.apk.outcome != 'skipped' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          NAME="logs/run-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}.log.gz"
+          gzip -9 -c "$RUNNER_TEMP/build.log" | base64 -w0 > "$RUNNER_TEMP/log.b64"
+          jq -n --arg m "Build log, run $GITHUB_RUN_NUMBER ($GITHUB_SHA)" --rawfile c "$RUNNER_TEMP/log.b64" \
+            '{message: $m, content: $c}' > "$RUNNER_TEMP/log.json"
+          gh api -X PUT "repos/$PRIVATE_REPO/contents/$NAME" --input "$RUNNER_TEMP/log.json" --silent
+
+      - name: Publish the APK as a private release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          APK="$(find android/app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          cp "$APK" "$RUNNER_TEMP/DragonLR-debug-${GITHUB_RUN_NUMBER}.apk"
+          gh release create "apk-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" "$RUNNER_TEMP/DragonLR-debug-${GITHUB_RUN_NUMBER}.apk" \
+            --repo "$PRIVATE_REPO" --prerelease --title "APK de prueba ${GITHUB_RUN_NUMBER}" --notes "DragonLR $GITHUB_SHA"

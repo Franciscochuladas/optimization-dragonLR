@@ -1,5 +1,5 @@
 # Public check: builds ONLY the ReXGlue SDK. It needs no game code.
-# The APK is built from a private repository: see platform/android/private-build.yml
+# The APK build is .github/workflows/android-apk.yml
 name: Android SDK ARM64 build check
 
 on:

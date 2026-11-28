@@ -23,19 +23,18 @@ testing remain separate tasks.
 
 ## Building
 
-| Where | Workflow | Builds |
+Branch `android-build` of this public repository:
+
+| Workflow | Builds | Output |
 |---|---|---|
-| This public repository, branch `android-build` | `.github/workflows/android-sdk.yml` | ReXGlue SDK only |
-| A private repository of your own | copy of `platform/android/private-build.yml` | SDK and debug APK |
+| `android-sdk.yml` | ReXGlue SDK only | public artifact (no game code) |
+| `android-apk.yml` | SDK and debug APK | release of a private repository |
 
-Private repository layout:
-
-```
-dbz3-generated-us.zip               generated/ (USA) + src/escenarios_sel_gen.inc
-.github/workflows/android-apk.yml   copy of private-build.yml
-```
+`android-apk.yml` needs a private repository (`SCPMisakiStar/DragonLR-private`)
+holding `dbz3-generated-us.zip` at its root, and the secret `PRIVATE_REPO_TOKEN`
+(fine-grained, that repository only, Contents: read and write). Compiler output
+is saved to `logs/` in that repository.
 
 The zip comes from running ReXGlue codegen on your own `yae3_xenon.xex`, then
 `python3 tools/gen_escenarios_sel.py`. It and the APK contain code derived from
 the game: do not commit or publish them here.
-
