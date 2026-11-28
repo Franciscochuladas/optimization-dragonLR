@@ -373,9 +373,12 @@ endif()
 endforeach()
 
 # Codegen target - run 'cmake --build . --target dbz3_codegen'
+# Needs the rexglue host tool, which cross-compiled SDKs (Android) do not ship.
+if(TARGET rex::rexglue)
 add_custom_target(dbz3_codegen
     COMMAND $<TARGET_FILE:rex::rexglue> codegen ${CMAKE_CURRENT_SOURCE_DIR}/dbz3_manifest.toml
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     COMMENT "Generating recompiled code for dbz3"
     VERBATIM
 )
+endif()
