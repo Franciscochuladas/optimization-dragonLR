@@ -24,6 +24,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -271,11 +272,19 @@ public class LauncherActivity extends Activity {
         panelParams.setMargins(0, dp(22), dp(22), dp(22));
         panelRoot.setLayoutParams(panelParams);
 
+        ScrollView panelScroll = new ScrollView(this);
+        panelScroll.setFillViewport(false);
+        panelScroll.setClipToPadding(false);
+        panelScroll.setVerticalScrollBarEnabled(true);
+        panelScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.TOP);
         content.setPadding(dp(26), dp(26), dp(26), dp(22));
-        panelRoot.addView(content, new FrameLayout.LayoutParams(
+        panelScroll.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        panelRoot.addView(panelScroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         String panelTitle = panel == 1 ? "JUGAR" : panel == 2 ? "BIBLIOTECA" : panel == 3 ? "INFO" : panel == 4 ? "DEBUG" : "HISTORIAL";
