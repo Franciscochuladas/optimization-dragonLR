@@ -1139,6 +1139,9 @@ static void vk_frame_end(void) {
     int lastScissor[4];
     float lastBlend = -1.0f;
     uint32_t n;
+    unsigned stat[9] = {0}; /* per-frame Vulkan command/state changes */
+    static uint64_t statSum[9];
+    static unsigned statFrames;
 
     GsGpu_TitlePoll();
     if (sVsyncPending >= 0) {
@@ -1709,6 +1712,7 @@ static void vk_frame_end(void) {
             vb.buffer = d->vu ? sVuVbuf : sVbuf;
             vb.offset = 0;
             SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+            stat[0]++;
             if (d->vu) {
                 SDL_GPUBufferBinding ib;
                 ib.buffer = sVuIbuf;
@@ -1722,6 +1726,7 @@ static void vk_frame_end(void) {
            driver (a texture binding makes the library write a new descriptor set). */
         if (d->vu && (int)d->uniform != lastUni) {
             SDL_PushGPUVertexUniformData(cmd, 0, &gsVuUni[d->uniform], sizeof(Vu0Uniform));
+            stat[1]++;
             lastUni = (int)d->uniform;
         }
         /* the alpha bytes: kept where they are read later, left alone elsewhere (aux_plan) */
@@ -1738,6 +1743,7 @@ static void vk_frame_end(void) {
         }
         if (pipe != lastPipe) {
             SDL_BindGPUGraphicsPipeline(pass, sPipes[pipe].p);
+            stat[2]++;
             lastPipe = pipe;
         }
         if ((SDL_GPUTexture *)(uintptr_t)d->tex != lastTex || (int)d->sampler != lastSampler) {
@@ -1749,6 +1755,7 @@ static void vk_frame_end(void) {
             two[1].texture = sDateCopy;
             two[1].sampler = sSamplers[6];
             SDL_BindGPUFragmentSamplers(pass, 0, two, 2);
+            stat[3]++;
         }
         memset(&fu, 0, sizeof(fu));
         memcpy(fu.mode, d->mode, sizeof(fu.mode));
@@ -1759,17 +1766,20 @@ static void vk_frame_end(void) {
         fu.extra[1] = (sPipes[d->pipeline].key & (1u << 9)) ? 1.0f : 0.0f; /* the source scaled by its alpha */
         if (!haveFu || memcmp(&fu, &lastFu, sizeof(fu)) != 0) {
             SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
+            stat[4]++;
             memcpy(&lastFu, &fu, sizeof(fu));
             haveFu = 1;
         }
         if (d->blendc != lastBlend) {
             bc.r = bc.g = bc.b = bc.a = d->blendc;
             SDL_SetGPUBlendConstants(pass, bc);
+            stat[5]++;
             lastBlend = d->blendc;
         }
         if (!haveScissor || memcmp(d->scissor, lastScissor, sizeof(d->scissor)) != 0) {
             SDL_Rect r = { d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3] };
             SDL_SetGPUScissor(pass, &r);
+            stat[6]++;
             memcpy(lastScissor, d->scissor, sizeof(lastScissor));
             haveScissor = 1;
         }
@@ -1777,6 +1787,7 @@ static void vk_frame_end(void) {
             continue;
         }
         if (d->vu) {
+            stat[7]++;
             SDL_DrawGPUIndexedPrimitives(pass, d->count, 1, d->first, 0, 0);
         } else if (split) {
             /* inside the part read later with the byte, the rest of its scissor without: four bands around it */
@@ -1788,17 +1799,22 @@ static void vk_frame_end(void) {
             out[2] = (SDL_Rect){ sx0, r[1], r[0] - sx0, r[3] - r[1] };
             out[3] = (SDL_Rect){ r[2], r[1], sx1 - r[2], r[3] - r[1] };
             SDL_SetGPUScissor(pass, &in);
+            stat[6]++;
+            stat[7]++;
             SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0);
             lastPipe = pipe_no_aux(pipe);
             SDL_BindGPUGraphicsPipeline(pass, sPipes[lastPipe].p);
             for (b = 0; b < 4; b++) {
                 if (out[b].w > 0 && out[b].h > 0) {
                     SDL_SetGPUScissor(pass, &out[b]);
+                    stat[6]++;
+                    stat[7]++;
                     SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0);
                 }
             }
             haveScissor = 0;
         } else {
+            stat[7]++;
             SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0);
         }
     }
@@ -1983,6 +1999,22 @@ static void vk_frame_end(void) {
             }
             count = 0;
             memset(sum, 0, sizeof(sum));
+        }
+    }
+    {   /* Average state-change counts over 30 frames; cheap counters, no per-draw logging. */
+        static const char *const names[9] = {"vertex binds", "vertex uniforms", "pipeline binds", "texture binds", "fragment uniforms", "blend changes", "scissor changes", "draw calls", ""};
+        int k;
+        for (k = 0; k < 9; k++) { statSum[k] += stat[k]; }
+        if (++statFrames == 30) {
+            if (GS_VERBOSE_ENABLED) {
+                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu\\n",
+                        (unsigned long long)statSum[0] / 30, (unsigned long long)statSum[1] / 30,
+                        (unsigned long long)statSum[2] / 30, (unsigned long long)statSum[3] / 30,
+                        (unsigned long long)statSum[4] / 30, (unsigned long long)statSum[5] / 30,
+                        (unsigned long long)statSum[6] / 30, (unsigned long long)statSum[7] / 30);
+            }
+            memset(statSum, 0, sizeof(statSum));
+            statFrames = 0;
         }
     }
     /* BT3_SHOT=<n>: every n frames, read the shown buffer back and write port/build/shots/gpu_NNNNN.ppm */
