@@ -3,6 +3,7 @@ package com.dragonlr.bt3;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.pm.ActivityInfo;
 import android.database.Cursor;
 import android.net.Uri;
@@ -12,6 +13,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -19,6 +22,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -30,6 +34,16 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 
 public class LauncherActivity extends Activity {
+    static {
+        System.loadLibrary("SDL3");
+        System.loadLibrary("main");
+    }
+
+    private static native void nativeStartExtraction(String root, String iso, String installName);
+    private static native String nativePollExtraction();
+    private static native boolean nativeExtractionRunning();
+    private static native void nativeJoinExtraction();
+
     private static final int NORMAL_COLOR = Color.WHITE;
     private static final int HIGHLIGHT_COLOR = Color.rgb(255, 207, 80);
     private static final int DISABLED_COLOR = Color.rgb(195, 195, 195);
@@ -44,6 +58,10 @@ public class LauncherActivity extends Activity {
     private int menuScreen = 0;
     private int activePanel = 0;
     private FrameLayout activeSidePanel;
+    private boolean isoExtracting;
+    private LinearLayout extractionProgressView;
+    private ProgressBar extractionProgressBar;
+    private TextView extractionProgressLabel;
     private static final int REQUEST_IMPORT_ISO = 1401;
     private static final String PREFS_LIBRARY = "dragonlr_iso_library";
     private static final String PREF_LIBRARY_JSON = "entries";
@@ -464,7 +482,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void navigateBack() {
-        if (transitioning || menuScreen == 0 || currentMenuRoot == null) return;
+        if (isoExtracting || transitioning || menuScreen == 0 || currentMenuRoot == null) return;
         if (activeSidePanel != null) {
             hideSidePanel(null);
             return;
@@ -520,6 +538,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void selectLibraryEntry(String folder) {
+        if (isoExtracting) return;
         libraryPrefs().edit().putString(PREF_SELECTED_FOLDER, folder).apply();
         refreshLibraryPanel();
         Toast.makeText(this, "ISO seleccionada.", Toast.LENGTH_SHORT).show();
@@ -536,24 +555,27 @@ public class LauncherActivity extends Activity {
     }
 
     private void launchSelectedGame() {
+        if (isoExtracting) return;
         JSONObject entry = selectedLibraryEntry();
         if (entry == null) {
             Toast.makeText(this, "Primero importa y selecciona una ISO en Biblioteca.", Toast.LENGTH_LONG).show();
             return;
         }
-        String path = entry.optString("path", "");
         String folder = entry.optString("folder", "");
-        if (path.isEmpty() || !new File(path).isFile()) {
-            Toast.makeText(this, "No se encuentra el archivo ISO importado. Vuelve a importarlo.", Toast.LENGTH_LONG).show();
+        File base = getExternalFilesDir(null);
+        File marker = base == null ? null
+                : new File(new File(new File(base, "gamedata"), folder), ".installed");
+        if (folder.isEmpty() || marker == null || !marker.isFile()) {
+            Toast.makeText(this, "Esta ISO todavía no está extraída. Vuelve a importarla desde Biblioteca.", Toast.LENGTH_LONG).show();
             return;
         }
         Intent game = new Intent(this, GameActivity.class);
-        game.putExtra(EXTRA_ISO_PATH, path);
         game.putExtra(EXTRA_INSTALL_FOLDER, folder);
         startActivity(game);
     }
 
     private void openIsoPicker() {
+        if (isoExtracting) return;
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         picker.addCategory(Intent.CATEGORY_OPENABLE);
         picker.setType("*/*");
@@ -616,23 +638,9 @@ public class LauncherActivity extends Activity {
                     while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
                     output.getFD().sync();
                 }
-
-                JSONArray entries = readLibrary();
-                String folder = nextInstallFolder(entries);
-                JSONObject entry = new JSONObject();
-                entry.put("name", originalName);
-                entry.put("path", destination.getAbsolutePath());
-                entry.put("folder", folder);
-                entries.put(entry);
-                libraryPrefs().edit()
-                        .putString(PREF_LIBRARY_JSON, entries.toString())
-                        .putString(PREF_SELECTED_FOLDER, folder)
-                        .apply();
-
-                runOnUiThread(() -> {
-                    Toast.makeText(this, "ISO añadida. Se comprobará que sea la versión USA al iniciar.", Toast.LENGTH_LONG).show();
-                    if (activePanel != 0) refreshLibraryPanel();
-                });
+                final File copiedIso = destination;
+                final String folder = nextInstallFolder(readLibrary());
+                runOnUiThread(() -> beginIsoExtraction(base, copiedIso, folder, originalName));
             } catch (Exception error) {
                 if (destination != null) destination.delete();
                 final String message = error.getMessage() != null ? error.getMessage() : "error de lectura";
@@ -640,6 +648,142 @@ public class LauncherActivity extends Activity {
                         "No se pudo importar la ISO: " + message, Toast.LENGTH_LONG).show());
             }
         }, "DragonLR-ISO-Import").start();
+    }
+
+    private void beginIsoExtraction(File base, File iso, String folder, String originalName) {
+        if (isoExtracting) {
+            iso.delete();
+            return;
+        }
+        isoExtracting = true;
+        showExtractionProgress();
+        try {
+            nativeStartExtraction(base.getAbsolutePath(), iso.getAbsolutePath(), folder);
+        } catch (Throwable error) {
+            isoExtracting = false;
+            hideExtractionProgress();
+            iso.delete();
+            Toast.makeText(this, "No se pudo iniciar la extracción: " + error.getMessage(),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        new Thread(() -> {
+            boolean success = false;
+            String failure = "";
+            while (nativeExtractionRunning()) {
+                String line;
+                while ((line = nativePollExtraction()) != null) {
+                    if (line.startsWith("@note ")) {
+                        int percentAt = line.indexOf('%');
+                        if (percentAt > 0) {
+                            int start = percentAt - 1;
+                            while (start >= 0 && Character.isDigit(line.charAt(start))) start--;
+                            try {
+                                int percent = Integer.parseInt(line.substring(start + 1, percentAt));
+                                final int value = Math.max(0, Math.min(100, percent));
+                                runOnUiThread(() -> updateExtractionProgress(value));
+                            } catch (NumberFormatException ignored) { }
+                        }
+                    } else if (line.startsWith("@done")) {
+                        success = true;
+                    } else if (line.startsWith("@stopped ")) {
+                        failure = line.substring(9).replace("\\n", " ");
+                    }
+                }
+                try { Thread.sleep(60); }
+                catch (InterruptedException ignored) { Thread.currentThread().interrupt(); break; }
+            }
+            String line;
+            while ((line = nativePollExtraction()) != null) {
+                if (line.startsWith("@done")) success = true;
+                else if (line.startsWith("@stopped ")) failure = line.substring(9).replace("\\n", " ");
+            }
+            nativeJoinExtraction();
+            final boolean extracted = success;
+            final String errorText = failure;
+            runOnUiThread(() -> {
+                isoExtracting = false;
+                hideExtractionProgress();
+                if (extracted) {
+                    try {
+                        JSONArray entries = readLibrary();
+                        JSONObject entry = new JSONObject();
+                        entry.put("name", originalName);
+                        entry.put("path", iso.getAbsolutePath());
+                        entry.put("folder", folder);
+                        entries.put(entry);
+                        libraryPrefs().edit()
+                                .putString(PREF_LIBRARY_JSON, entries.toString())
+                                .putString(PREF_SELECTED_FOLDER, folder)
+                                .apply();
+                        Toast.makeText(this, "ISO extraída y añadida a la biblioteca.", Toast.LENGTH_LONG).show();
+                        if (activePanel == 2) refreshLibraryPanel();
+                    } catch (Exception error) {
+                        Toast.makeText(this, "La ISO se extrajo, pero no se pudo guardar en la biblioteca.",
+                                Toast.LENGTH_LONG).show();
+                    }
+                } else {
+                    deleteRecursively(new File(new File(base, "gamedata"), folder));
+                    iso.delete();
+                    Toast.makeText(this, "No se pudo extraer la ISO: "
+                            + (errorText.isEmpty() ? "error desconocido" : errorText), Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "DragonLR-ISO-Extract").start();
+    }
+
+    private void showExtractionProgress() {
+        if (currentMenuRoot == null) return;
+        extractionProgressView = new LinearLayout(this);
+        extractionProgressView.setOrientation(LinearLayout.VERTICAL);
+        extractionProgressView.setPadding(dp(12), dp(8), dp(12), dp(8));
+        extractionProgressView.setBackground(panelBackground(Color.argb(190, 8, 10, 17), 8));
+
+        extractionProgressLabel = createPanelText("EXTRAYENDO ISO · 0%", 11, HIGHLIGHT_COLOR);
+        extractionProgressView.addView(extractionProgressLabel,
+                new LinearLayout.LayoutParams(dp(220), dp(22)));
+
+        extractionProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        extractionProgressBar.setMax(100);
+        extractionProgressBar.setProgress(0);
+        extractionProgressBar.setProgressTintList(ColorStateList.valueOf(HIGHLIGHT_COLOR));
+        extractionProgressBar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.argb(90, 255, 255, 255)));
+        extractionProgressView.addView(extractionProgressBar,
+                new LinearLayout.LayoutParams(dp(220), dp(8)));
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.START);
+        params.leftMargin = dp(38);
+        params.bottomMargin = dp(22);
+        currentMenuRoot.addView(extractionProgressView, params);
+    }
+
+    private void updateExtractionProgress(int percent) {
+        if (extractionProgressBar == null || extractionProgressLabel == null) return;
+        extractionProgressBar.setProgress(percent);
+        extractionProgressLabel.setText("EXTRAYENDO ISO · " + percent + "%");
+    }
+
+    private void hideExtractionProgress() {
+        if (extractionProgressView != null && currentMenuRoot != null) {
+            currentMenuRoot.removeView(extractionProgressView);
+        }
+        extractionProgressView = null;
+        extractionProgressBar = null;
+        extractionProgressLabel = null;
+    }
+
+    private void deleteRecursively(File file) {
+        if (file == null || !file.exists()) return;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) deleteRecursively(child);
+            }
+        }
+        file.delete();
     }
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
