@@ -26,6 +26,12 @@
 #include "shaders.h" /* generated: kGsVertSpv, kGsFragSpv */
 #include "ui.h"
 
+#if defined(BT3_ANDROID)
+#define GS_VERBOSE_ENABLED 1
+#else
+#define GS_VERBOSE_ENABLED (getenv("BT3_GS_VERBOSE") != NULL)
+#endif
+
 extern int Port_Setting(const char *name, int def); /* plat_settings.c: the saved settings */
 extern int Port_AspectMilli(void);
 
@@ -1181,7 +1187,7 @@ static void vk_frame_end(void) {
             GsDraw_FullscreenToggle();
         }
     }
-    if (getenv("BT3_GS_VERBOSE") != NULL && gGsFrame % 30 == 0) {
+    if (GS_VERBOSE_ENABLED && gGsFrame % 30 == 0) {
         fprintf(stderr, "gpu: frame %u: %u draws, %u vertices, %d targets, %d textures, %d pipelines, %u primitives of PS2-only passes dropped, %u native effects\n",
                 gGsFrame, gsDrawCount, gsVertCount + gsVuVertCount, gsTargetCount, gsTexCount, sPipeCount, gsSkipped, gsNative);
     }
@@ -1933,9 +1939,14 @@ static void vk_frame_end(void) {
         extern unsigned gDrawNewTex, gDrawImgMade, gDrawImgFreed, gDrawImgPooled, gGsFrame;
         extern int gDrawLogged;
         if (limit < 0) {
-            limit = getenv("BT3_DRAW_LOG") != NULL ? atoi(getenv("BT3_DRAW_LOG")) : 0;
+            limit = getenv("BT3_DRAW_LOG") != NULL ? atoi(getenv("BT3_DRAW_LOG")) :
+#if defined(BT3_ANDROID)
+                    25; /* report only slow frames by default on Android */
+#else
+                    0;
+#endif
         }
-        if (limit > 0 && !gDrawLogged && gDrawStartNs != 0) {
+        if (limit > 0 && !gDrawLogged && gDrawStartNs != 0 && (!GS_VERBOSE_ENABLED || gGsFrame % 30 == 0)) {
             uint64_t now = gpu_now(), total = now - gDrawStartNs;
             gDrawLogged = 1;
             if (total >= (uint64_t)limit * 1000000ull) {
@@ -1965,7 +1976,7 @@ static void vk_frame_end(void) {
         sum[3] += sEndT[4] - sEndT[3];
         sum[4] += now - sEndT[4];
         if (++count == 60) {
-            if (getenv("BT3_GS_VERBOSE") != NULL) {
+            if (GS_VERBOSE_ENABLED) {
                 fprintf(stderr, "time:   of ending the frame: uploads %.2f ms, issuing the draws %.2f, waiting for the screen's buffer %.2f, "
                                 "showing %.2f, handing over to the driver %.2f\n",
                         (double)sum[0] / 60e6, (double)sum[1] / 60e6, (double)sum[2] / 60e6, (double)sum[3] / 60e6, (double)sum[4] / 60e6);
