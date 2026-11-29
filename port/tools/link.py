@@ -79,7 +79,7 @@ def link_android(objs, extra):
                 without it LLVM's clang++ for BT3_TARGET."""
     linker = [os.environ["BT3_LINKER"]] if os.environ.get("BT3_LINKER") else [llvm("clang++")] + ANDROID_TARGET
     sdl = os.environ.get("BT3_SDL3")
-    cmd = linker + ["-shared", "-fuse-ld=lld", "-o", str(EXE)] + extra + objs + ([f"-L{sdl}/lib"] if sdl else []) + \
+    cmd = linker + ["-shared", "-fuse-ld=lld", "-o", str(EXE)] + (["-x", "c", "-fPIC"] + extra + ["-x", "none"] if extra else []) + objs + ([f"-L{sdl}/lib"] if sdl else []) + \
           ["-lSDL3", "-lm"] + (["-llog", "-landroid", "-static-libstdc++"] if "android" in " ".join(linker) else ["-lpthread"]) + \
           ["-Wl,-Bsymbolic", f"-Wl,--version-script={ROOT / 'port/android/exports.map'}", "-Wl,--no-undefined", "-Wl,--error-limit=0",
            "-Wl,-z,max-page-size=16384", f"-Wl,-Map={EXE}.map"]
