@@ -227,7 +227,7 @@ static char *translate(const char *src, int is_vertex) {
     while (*p) {
         if (!strncmp(p, "#version 450", 12)) {
 #ifdef BT3_ANDROID
-            PUSH("#version 320 es\\nprecision highp float;\\nprecision highp int;\\nprecision highp sampler2D;");
+            PUSH("#version 320 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;");
 #else
             PUSH("#version 330 core");
 #endif
@@ -693,16 +693,20 @@ static int gl_init(void) {
     sCtx = SDL_GL_CreateContext(sWindow);
     if (getenv("BT3_GL_TRACE") != NULL) { fprintf(stderr, "gl: context %p (%s)\n", (void *)sCtx, sCtx == NULL ? SDL_GetError() : "ok"); }
     if (sCtx == NULL || !SDL_GL_MakeCurrent(sWindow, sCtx)) {
+#ifdef BT3_ANDROID
+        fprintf(stderr, "bt3: gl: no OpenGL ES 3.2 context: %s\n", SDL_GetError());
+#else
         fprintf(stderr, "bt3: gl: no GL 3.3 core context: %s\n", SDL_GetError());
+#endif
         return 0;
     }
     SDL_GL_SetSwapInterval(Port_Setting("vsync", 0) != 0);
     if (getenv("BT3_GL_TRACE") != NULL) { fprintf(stderr, "gl: current, loading the functions\n"); }
     if (!load_gl()) { return 0; }
 #ifdef BT3_ANDROID
-    fprintf(stderr, "bt3: GLES renderer: %s (%s)\\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
+    fprintf(stderr, "bt3: GLES renderer: %s (%s)\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
 #else
-    fprintf(stderr, "bt3: GL renderer: %s (%s)\\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
+    fprintf(stderr, "bt3: GL renderer: %s (%s)\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
 #endif
     sHasIndexed = glEnablei != NULL && glColorMaski != NULL;
     /* Depth as the Vulkan back end has it: clip-space z in 0..w stored as z / w, and (SDL GPU's default, depth
