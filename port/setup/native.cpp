@@ -442,8 +442,11 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
         progress(f->size > inArchive ? f->size - inArchive : 0); // the archive's table and padding
     }
     SDL_IOStream *m = SDL_IOFromFile(marker.c_str(), "wb");
-    if (m != NULL) {
-        SDL_CloseIO(m);
+    if (m == NULL) {
+        throw Stop{"Could not create the installation marker in " + data + ". Check available storage and permissions."};
+    }
+    if (!SDL_CloseIO(m)) {
+        throw Stop{"Could not finish the installation marker in " + data + "."};
     }
     char line[64];
     snprintf(line, sizeof(line), "@ok %d files in gamedata/", files);
