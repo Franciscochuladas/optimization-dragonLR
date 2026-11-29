@@ -711,7 +711,7 @@ public class LauncherActivity extends Activity {
         String title = category == 1 ? "PANTALLA" : category == 2 ? "EFECTOS"
                 : category == 3 ? "SONIDO" : category == 4 ? "CONTROLES"
                 : category == 5 ? "RENDIMIENTO" : category == 6 ? "INTERFAZ" : "IDIOMA";
-        String subtitle = category == 1 ? "Resolución, proporción de imagen y sincronización."
+        String subtitle = category == 1 ? "Resolución, calidad visual de escenarios, proporción y sincronización."
                 : category == 2 ? "Activa, desactiva y ajusta los efectos gráficos del juego."
                 : category == 3 ? "Controla por separado cada grupo de sonido."
                 : category == 4 ? "Personaliza los controles táctiles de la pantalla."
@@ -725,6 +725,8 @@ public class LauncherActivity extends Activity {
         if (category == 1) {
             addEngineSlider(content, "Resolución interna", "scale", 1, 1, 8, "x");
             addSettingNote(content, "1x = 512 × 448 (resolución original). Los niveles superiores aumentan la nitidez y el uso de memoria gráfica.");
+            addEngineSlider(content, "Calidad de escenarios", "stage_quality", 100, 0, 100, "%");
+            addSettingNote(content, "100% conserva los escenarios originales. Al bajar el nivel se simplifican progresivamente las texturas, elementos animados y capas visuales; 0% aplica un aspecto más plano y tipo plástico. No modifica colisiones ni funcionamiento de objetos.");
             addAspectOptions(content);
             addEngineToggle(content, "Filtrado 2D suave", "smooth_2d", 1);
             addEngineToggle(content, "Sincronización vertical (V-Sync)", "vsync", 0);
