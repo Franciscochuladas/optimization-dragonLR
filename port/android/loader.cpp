@@ -7,6 +7,7 @@
 // The game's messages go to bt3.log in the same folder.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <SDL3/SDL_system.h>
 
 #include <android/dlext.h>
 #include <dlfcn.h>
@@ -60,7 +61,7 @@ void draw(SDL_Renderer *r, const std::vector<std::string> &lines) {
 }
 
 // true: the data is there; false: the player left.
-bool install(const std::string &root) {
+bool install(const std::string &root, const std::string &requestedIso, const std::string &installName) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "bt3: SDL: %s\n", SDL_GetError());
         return false;
@@ -73,6 +74,11 @@ bool install(const std::string &root) {
     }
     std::string status, error;
     bool picking = false, working = false, done = false, quit = false;
+    if (!requestedIso.empty()) {
+        working = true;
+        status = "Abriendo la ISO seleccionada...";
+        Native_Start(root, requestedIso, "", installName);
+    }
     while (!done && !quit) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -96,7 +102,7 @@ bool install(const std::string &root) {
                     working = true;
                     status = "Abriendo la ISO...";
                     SDL_DisableScreenSaver();
-                    Native_Start(root, sPicked, "");
+                    Native_Start(root, sPicked, "", installName);
                 }
             }
         }
@@ -177,6 +183,37 @@ void *load_game(std::string &why) {
     return NULL;
 }
 
+std::string activity_extra(const char *name) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = (jobject)SDL_GetAndroidActivity();
+    if (env == NULL || activity == NULL) return "";
+    jclass activityClass = env->GetObjectClass(activity);
+    jmethodID getIntent = activityClass != NULL
+            ? env->GetMethodID(activityClass, "getIntent", "()Landroid/content/Intent;") : NULL;
+    jobject intent = getIntent != NULL ? env->CallObjectMethod(activity, getIntent) : NULL;
+    jclass intentClass = intent != NULL ? env->GetObjectClass(intent) : NULL;
+    jmethodID getStringExtra = intentClass != NULL
+            ? env->GetMethodID(intentClass, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;") : NULL;
+    jstring key = env->NewStringUTF(name);
+    jstring value = getStringExtra != NULL && key != NULL
+            ? (jstring)env->CallObjectMethod(intent, getStringExtra, key) : NULL;
+    std::string result;
+    if (value != NULL) {
+        const char *utf = env->GetStringUTFChars(value, NULL);
+        if (utf != NULL) {
+            result.assign(utf);
+            env->ReleaseStringUTFChars(value, utf);
+        }
+        env->DeleteLocalRef(value);
+    }
+    if (key != NULL) env->DeleteLocalRef(key);
+    if (intentClass != NULL) env->DeleteLocalRef(intentClass);
+    if (intent != NULL) env->DeleteLocalRef(intent);
+    if (activityClass != NULL) env->DeleteLocalRef(activityClass);
+    env->DeleteLocalRef(activity);
+    return result;
+}
+
 bool copy_asset(const char *name, const std::string &to) {
     size_t n = 0;
     void *p = SDL_LoadFile(name, &n); // (a plain name: found in the app's assets)
@@ -247,12 +284,16 @@ int main(int, char **) {
     if (!copy_asset("bt3.dat", root + "bt3.dat") || !copy_asset("bt3.mem", root + "bt3.mem")) {
         return fail("Faltan archivos dentro de la app (bt3.dat / bt3.mem).");
     }
-    if (!Native_Installed(root) && !install(root)) {
+    const std::string selectedIso = activity_extra("dragonlr.iso.path");
+    const std::string installName = activity_extra("dragonlr.iso.install");
+    if (!Native_Installed(root, installName) && !install(root, selectedIso, installName)) {
         return 0;
     }
     setenv("HOME", root.c_str(), 1);
     setenv("TMPDIR", root.c_str(), 1);
     setenv("BT3_PROGRAM", (root + "bt3").c_str(), 1);
+    const std::string dataRoot = root + "gamedata/" + (installName.empty() ? "" : installName + "/");
+    setenv("BT3_DATA", dataRoot.c_str(), 1);
     setenv("BT3_GS", "gpu", 1);
     // Keep mods in the shared library-level folder, not inside an individual ISO installation.
     setenv("BT3_MODS", (root + "gamedata/mods").c_str(), 1);
