@@ -121,23 +121,32 @@ final class DiagnosticsManager {
     }
 
     /**
-     * Each diagnostic text file expires one hour after creation. A Handler removes it
-     * while the app is alive; the persisted deadline is checked again on next launch
-     * in case Android terminated the process before the timer fired.
+     * A diagnostic log expires one hour after its last filesystem modification.
+     * The callback rechecks the timestamp, so writes made after scheduling extend
+     * the retention period automatically.
      */
     private static void scheduleLogExpiry(Context context, File log) {
         if (context == null || log == null) return;
-        long expiry = System.currentTimeMillis() + LOG_RETENTION_MS;
         String key = PREF_LOG_EXPIRY_PREFIX + log.getName();
+        long expiry = log.lastModified() + LOG_RETENTION_MS;
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putLong(key, expiry).apply();
         LOG_EXPIRY_HANDLER.postDelayed(() -> {
-            long savedExpiry = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .getLong(key, expiry);
-            if (System.currentTimeMillis() >= savedExpiry) {
+            if (!log.isFile()) {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().remove(key).apply();
+                return;
+            }
+            long latestExpiry = log.lastModified() + LOG_RETENTION_MS;
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putLong(key, latestExpiry).apply();
+            long remaining = latestExpiry - System.currentTimeMillis();
+            if (remaining <= 0L) {
                 if (log.isFile()) log.delete();
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                         .edit().remove(key).apply();
+            } else {
+                LOG_EXPIRY_HANDLER.postDelayed(() -> scheduleLogExpiry(context, log), remaining);
             }
         }, LOG_RETENTION_MS);
     }
@@ -152,12 +161,13 @@ final class DiagnosticsManager {
         for (File file : files) {
             String key = PREF_LOG_EXPIRY_PREFIX + file.getName();
             long expiry = prefs.getLong(key, 0L);
-            // Logs made by older app versions have no saved deadline; use their file time.
-            if (expiry == 0L) expiry = file.lastModified() + LOG_RETENTION_MS;
+            // Always use the latest modification time, not the original creation time.
+            long inactivityExpiry = file.lastModified() + LOG_RETENTION_MS;
+            if (expiry == 0L || inactivityExpiry > expiry) expiry = inactivityExpiry;
             if (expiry <= now) {
                 if (file.isFile()) file.delete();
                 prefs.edit().remove(key).apply();
-            } else if (!prefs.contains(key)) {
+            } else if (!prefs.contains(key) || prefs.getLong(key, 0L) != expiry) {
                 prefs.edit().putLong(key, expiry).apply();
             }
         }
