@@ -74,6 +74,37 @@ int Port_FxAllowSpawn(void) {
 
 static GsBackend *sBackend;
 
+/* Texture-pack cache entries borrowed by Vulkan remain pinned until a backend frameEnd has copied
+   their bytes into its transfer buffer. If this small bookkeeping allocation fails, uploads fall
+   back to the original owned-copy path instead. */
+static int *sPackPins;
+static unsigned sPackPinCount, sPackPinCap;
+
+static int pack_pin_hold(int id) {
+    if (sPackPinCount == sPackPinCap) {
+        unsigned cap = sPackPinCap ? sPackPinCap * 2 : 32;
+        int *pins = (int *)realloc(sPackPins, (size_t)cap * sizeof(int));
+        if (pins == NULL) {
+            return 0;
+        }
+        sPackPins = pins;
+        sPackPinCap = cap;
+    }
+    sPackPins[sPackPinCount++] = id;
+    return 1;
+}
+
+static void pack_pins_release(void) {
+    while (sPackPinCount != 0) {
+        TexPack_Release(sPackPins[--sPackPinCount]);
+    }
+}
+
+static void backend_frame_end(void) {
+    sBackend->frameEnd();
+    pack_pins_release();
+}
+
 /* The last picture again, with the overlay on it (Port_UiBanner, ui.cpp), and the window's events taken: for the
    game's thread while it waits inside a blank (the start of an online match, gs/net.c), so that the window shows
    something and does not look hung. The frame being recorded is set aside and left as it was for the blank's own
@@ -92,7 +123,7 @@ void Gs_HoldFrame(void) {
     }
     Gs_RenderIdle(); /* (from the game's thread: the list and the back end are the render thread's while it runs one) */
     gsDrawCount = gsVertCount = gsVuVertCount = gsVuIdxCount = gsVuUniCount = 0;
-    sBackend->frameEnd();
+    backend_frame_end();
     gsDrawCount = draws;
     gsVertCount = verts;
     gsVuVertCount = vuVerts;
@@ -658,15 +689,26 @@ static int pack_budget_take(const TexPackImage *pack) {
     return 1;
 }
 
-/* A pack's levels into a new texture (the back end takes a copy of each). */
-static GsTex pack_texture(const TexPackImage *pack) {
+/* Upload a pack's mip levels. Vulkan borrows the cache bytes until frameEnd copies them to
+   its transfer buffer; OpenGL consumes them synchronously. On bookkeeping OOM, retain the
+   original owned-copy path rather than risking a dangling cache pointer. */
+static GsTex pack_texture(const TexPackImage *pack, int id, int *held) {
     GsTex tex = sBackend->texCreate(pack->w, pack->h, pack->format & 3, pack->levels);
     int level;
-    for (level = 0; tex != 0 && level < pack->levels; level++) {
+    *held = 0;
+    if (tex == 0) {
+        return 0;
+    }
+    *held = pack_pin_hold(id);
+    for (level = 0; level < pack->levels; level++) {
         uint32_t lw = pack->w >> level ? pack->w >> level : 1, lh = pack->h >> level ? pack->h >> level : 1;
-        void *buf = malloc(pack->bytes[level]);
-        memcpy(buf, pack->data[level], pack->bytes[level]);
-        sBackend->texUpload(tex, level, lw, lh, pack->format & 3, buf, pack->bytes[level]);
+        if (*held) {
+            sBackend->texUploadBorrowed(tex, level, lw, lh, pack->format & 3, pack->data[level], pack->bytes[level]);
+        } else {
+            void *buf = malloc(pack->bytes[level]);
+            memcpy(buf, pack->data[level], pack->bytes[level]);
+            sBackend->texUpload(tex, level, lw, lh, pack->format & 3, buf, pack->bytes[level]);
+        }
     }
     return tex;
 }
@@ -684,15 +726,21 @@ static void pack_arrived(Tex *c) {
     while (oldTail != oldHead && old[oldTail & 255].frame + 4 <= gGsFrame) {
         sBackend->texDestroy(old[oldTail++ & 255].tex);
     }
-    got = TexPack_Get(c->pack, &pack);
+    got = TexPack_GetPinned(c->pack, &pack);
     if (got < 0 || !sTexPackOn) {
+        if (got > 0) { TexPack_Release(c->pack); }
         c->pack = -1;
         return;
     }
     if (got == 0 || oldHead - oldTail == 256 || sBackend->texSlotsLeft() < pack.levels || !pack_budget_take(&pack)) {
+        if (got > 0) { TexPack_Release(c->pack); }
         return; /* (not yet: asked again at the next frame's first use) */
     }
-    tex = pack_texture(&pack);
+    {
+        int held = 0;
+        tex = pack_texture(&pack, c->pack, &held);
+        if (!held) { TexPack_Release(c->pack); }
+    }
     if (tex == 0) {
         return;
     }
@@ -816,7 +864,7 @@ static GsTex texture_get(int ctx) {
     uint64_t tex_t0;
     TexPackImage pack;
     uint32_t packMaxAlpha = 255, rw = tw, rh = th;
-    int replaced = 0, menuText = 0, sharedText = 0, battleText = 0, packWait = -1;
+    int replaced = 0, menuText = 0, sharedText = 0, battleText = 0, packWait = -1, packId = -1, packHeld = 0;
 
     if (tw > 1024) { tw = 1024; }
     if (th > 1024) { th = 1024; }
@@ -894,15 +942,19 @@ static GsTex texture_get(int ctx) {
     /* a texture pack's replacement for this texture, if there is one (gs_texpack.c) */
     if (sTexPackOn && TexPack_Count() != 0) {
         int id = TexPack_Lookup(tbp, tbw, psm, tw, th, (uint32_t)((t0 >> 34) & 1), cbp, cpsm, &packMaxAlpha);
-        int got = id >= 0 ? TexPack_Get(id, &pack) : -1;
+        int got = id >= 0 ? TexPack_GetPinned(id, &pack) : -1;
         if (got > 0 && sBackend->texSlotsLeft() >= pack.levels && pack_budget_take(&pack)) {
             replaced = 1;
+            packId = id;
             gGpuTexReplaced++;
             rw = pack.w;
             rh = pack.h;
-        } else if (got >= 0) {
-            packWait = id; /* still being read, or this frame's share of the pack is taken: the original until it comes
-                              in (pack_arrived) */
+        } else {
+            if (got > 0) { TexPack_Release(id); }
+            if (got >= 0) {
+                packWait = id; /* still being read, or this frame's share of the pack is taken: the original until it comes
+                                  in (pack_arrived) */
+            }
         }
     }
     /* A texture pack still uses the game's source pixels to identify Battle text for widescreen geometry. */
@@ -982,7 +1034,8 @@ static GsTex texture_get(int ctx) {
     gDrawTexNs += gpu_now() - tex_t0;
     gDrawNewTex++;
     t = &sTex[gsTexCount];
-    t->tex = replaced ? pack_texture(&pack) : sBackend->texCreate(rw, rh, GS_TEXFMT_RGBA8, 1);
+    t->tex = replaced ? pack_texture(&pack, packId, &packHeld) : sBackend->texCreate(rw, rh, GS_TEXFMT_RGBA8, 1);
+    if (replaced && !packHeld) { TexPack_Release(packId); }
     if (t->tex == 0) {
         free(px);
         return gsWhite;
@@ -5048,7 +5101,7 @@ static void interp_show(int step) {
            pictures keep coming at the same rate: a frame counter's lows, and a display that follows the pictures'
            rate (G-Sync, FreeSync), no longer see a tick's worth of nothing at every cut. */
         uint64_t t0 = gpu_now();
-        sBackend->frameEnd();
+        backend_frame_end();
         interp_cost(gpu_now() - t0);
         interp_present_log(step < sInterpSteps ? 'D' : 'R');
         if (step >= sInterpSteps) {
@@ -5075,7 +5128,7 @@ static void interp_show(int step) {
         gsVuUni = sInterpBlend;
         if (getenv("BT3_INTERP_REALONLY") == NULL) { /* (testing: only the ticks' real pictures are shown, numbered as without in-between pictures) */
             uint64_t t0 = gpu_now();
-            sBackend->frameEnd();
+            backend_frame_end();
             interp_cost(gpu_now() - t0);
         } else {
             gsVertCount = gsVuVertCount = gsVuIdxCount = gsVuUniCount = gsDrawCount = 0; /* (as the back end leaves them) */
@@ -5090,7 +5143,7 @@ static void interp_show(int step) {
         interp_wall_real();
         {
             uint64_t t0 = gpu_now();
-            sBackend->frameEnd();
+            backend_frame_end();
             interp_cost(gpu_now() - t0);
         }
         interp_wall_restore();
@@ -5372,7 +5425,7 @@ void GsGpu_FrameEnd(void) {
                 }
             }
             t1 = gpu_now();
-            sBackend->frameEnd();
+            backend_frame_end();
             interp_cost(gpu_now() - t1);
             interp_present_log('S');
             scale_apply();
