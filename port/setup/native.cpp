@@ -41,10 +41,15 @@ std::mutex sLock;
 std::vector<std::string> sLines;
 std::thread sThread;
 std::atomic<bool> sRunning(false), sCancel(false);
+std::string sDiagnosticPath;
 
 void say(const std::string &line) {
     std::lock_guard<std::mutex> lock(sLock);
     sLines.push_back(line);
+    if (!sDiagnosticPath.empty()) {
+        FILE *log = fopen(sDiagnosticPath.c_str(), "ab");
+        if (log != NULL) { fprintf(log, "%s\n", line.c_str()); fflush(log); fclose(log); }
+    }
 }
 
 struct Stop { std::string why; };
@@ -236,6 +241,7 @@ bool file_matches(const std::string &path, Uint64 size) {
 void check_android_space(const std::string &root, const std::string &data, Iso &iso, const std::vector<const IsoFile *> &take) {
     Uint64 bytes = 0, files = 0, largest = 0;
     for (const IsoFile *f : take) {
+        say(std::string("[diag] Processing ISO file: ") + f->path);
         std::string u = upper(f->path);
         bool afs = u.rfind("DATA/", 0) == 0 && u.size() > 4 && u.compare(u.size() - 4, 4, ".AFS") == 0;
         if (!afs) {
@@ -379,6 +385,7 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
         say("@skip already unpacked");
         return;
     }
+    say("[diag] Preparing the list of files to extract.");
     std::vector<const IsoFile *> take;
     Uint64 total = 0, done = 0;
     for (auto &f : iso.files) {
@@ -389,9 +396,13 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
         }
     }
 #ifdef BT3_ANDROID
+    say("[diag] Checking free storage and AFS tables.");
     check_android_space(root, data, iso, take);
+    say("[diag] Storage preflight completed.");
 #endif
+    say("[diag] Allocating 1 MiB extraction buffer.");
     std::vector<Uint8> buf(1 << 20);
+    say("[diag] Extraction buffer ready.");
     int files = 0, lastPercent = -1;
     auto progress = [&](Uint64 n) {
         done += n;
@@ -425,10 +436,13 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
         if (memcmp(head, "AFS\0", 4) != 0 || (Uint64)count * 8 + 8 > f->size) {
             throw Stop{"An archive on the disc (" + f->path + ") is damaged."};
         }
+        say(std::string("[diag] AFS archive ") + f->path + " has " + std::to_string(count) + " entries; allocating table.");
         std::vector<Uint32> table((size_t)count * 2);
         iso.read(f->offset + 8, table.data(), table.size() * 4);
+        say(std::string("[diag] AFS table loaded: ") + f->path);
         Uint64 inArchive = 0;
         for (Uint32 i = 0; i < count; i++) {
+            if ((i % 64) == 0) say(std::string("[diag] AFS entry ") + std::to_string(i) + "/" + std::to_string(count) + " in " + f->path);
             char name[32];
             snprintf(name, sizeof(name), "%05u.bin", i);
             if ((Uint64)table[i * 2] + table[i * 2 + 1] > f->size) {
@@ -648,11 +662,25 @@ void work(std::string root, std::string path, std::string eu, std::string instal
         }
         say("@fail");
         say("@stopped " + why);
+    } catch (const std::exception &e) {
+        say(std::string("[diag] C++ exception: ") + e.what());
+        say("@fail");
+        say(std::string("@stopped Unexpected native exception: ") + e.what());
+    } catch (...) {
+        say("[diag] Unknown native exception.");
+        say("@fail");
+        say("@stopped Unknown native exception.");
     }
+    say("[diag] Installer worker finished.");
     sRunning = false;
 }
 
 } // namespace
+
+void Native_SetDiagnosticPath(const std::string &path) {
+    std::lock_guard<std::mutex> lock(sLock);
+    sDiagnosticPath = path;
+}
 
 void Native_Start(const std::string &root, const std::string &iso, const std::string &eu, const std::string &installName) {
     if (sThread.joinable()) {
