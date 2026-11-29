@@ -17,6 +17,7 @@ import android.widget.TextView;
 public class LauncherActivity extends Activity {
     private static final int NORMAL_COLOR = Color.WHITE;
     private static final int HIGHLIGHT_COLOR = Color.rgb(255, 207, 80);
+    private static final int DISABLED_COLOR = Color.rgb(195, 195, 195);
     private TextView highlightedOption;
 
     private void applyImmersiveMode() {
@@ -59,7 +60,7 @@ public class LauncherActivity extends Activity {
         TextView target = null;
         for (int i = 0; i < root.getChildCount(); i++) {
             View child = root.getChildAt(i);
-            if (!(child instanceof TextView)) continue;
+            if (!(child instanceof TextView) || !child.isEnabled()) continue;
             Rect bounds = new Rect();
             child.getHitRect(bounds);
             if (bounds.contains((int) x, (int) y)) {
@@ -103,6 +104,9 @@ public class LauncherActivity extends Activity {
 
         TextView bt3 = createMenuOption("Budokai Tenkaichi 3");
         TextView bt3hd = createMenuOption("Budokai 3 HD (Beta)");
+        bt3hd.setEnabled(false);
+        bt3hd.setFocusable(false);
+        bt3hd.setTextColor(DISABLED_COLOR);
         root.addView(bt3, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams secondParams = new LinearLayout.LayoutParams(
