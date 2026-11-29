@@ -71,8 +71,8 @@ public class LauncherActivity extends Activity {
 
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setGravity(Gravity.CENTER_VERTICAL);
-        column.setPadding(dp(38), 0, dp(20), 0);
+        column.setGravity(Gravity.TOP);
+        column.setPadding(dp(38), dp(96), dp(20), 0);
         FrameLayout.LayoutParams columnParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
