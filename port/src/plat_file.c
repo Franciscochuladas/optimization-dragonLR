@@ -41,6 +41,13 @@ static const char *root(void) {
     const char *r = getenv("BT3_DATA");
     return r != NULL ? r : "gamedata";
 }
+
+/* Mods live outside each ISO installation so the same mod set is shared by every library entry. */
+static const char *mods_root(void) {
+    const char *r = getenv("BT3_MODS");
+    return r != NULL ? r : NULL;
+}
+
 const char *Port_FileRoot(void) { return root(); }
 
 /* BT3_FILE_ALIAS="rel=target;rel=target": a file the game asks for (its path under the data root) served from
@@ -124,7 +131,14 @@ int Port_FilePath(int ptid, int flid, const char *fname, char *out, int size) {
             snprintf(rel, sizeof(rel), "%s", a);
         }
     }
-    snprintf(out, (size_t)size, "%s/mods/%s", root(), rel);
+    {
+        const char *mods = mods_root();
+        if (mods != NULL) {
+            snprintf(out, (size_t)size, "%s/%s", mods, rel);
+        } else {
+            snprintf(out, (size_t)size, "%s/mods/%s", root(), rel);
+        }
+    }
     fp = fopen(out, "rb");
     if (fp == NULL) {
         snprintf(out, (size_t)size, "%s/%s", root(), rel);
