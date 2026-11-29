@@ -411,6 +411,310 @@ public class LauncherActivity extends Activity {
     }
 
 
+
+    private static final String PREFS_GAME_SETTINGS = "dragonlr_game_settings";
+
+    private File engineSettingsFile() {
+        File root = getExternalFilesDir(null);
+        return root == null ? null : new File(root, "bt3_settings.txt");
+    }
+
+    private Map<String, String> readEngineSettings() {
+        Map<String, String> values = new LinkedHashMap<>();
+        File file = engineSettingsFile();
+        if (file == null || !file.isFile()) return values;
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(file))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                int equals = line.indexOf('=');
+                if (equals <= 0) continue;
+                values.put(line.substring(0, equals).trim(), line.substring(equals + 1).trim());
+            }
+        } catch (Exception error) {
+            DiagnosticsManager.record("No se pudieron leer los ajustes nativos: " + error.getMessage());
+        }
+        return values;
+    }
+
+    private int engineSetting(String key, int fallback) {
+        String value = readEngineSettings().get(key);
+        if (value == null) return fallback;
+        try { return Integer.parseInt(value); }
+        catch (NumberFormatException ignored) { return fallback; }
+    }
+
+    private void saveEngineSetting(String key, int value) {
+        Map<String, String> values = readEngineSettings();
+        values.put(key, Integer.toString(value));
+        writeEngineSettings(values);
+    }
+
+    private void saveEngineTextSetting(String key, String value) {
+        Map<String, String> values = readEngineSettings();
+        String quote = String.valueOf((char) 34);
+        values.put(key, quote + value.replace(quote, "'").replace('\n', ' ') + quote);
+        writeEngineSettings(values);
+    }
+
+    private void writeEngineSettings(Map<String, String> values) {
+        File file = engineSettingsFile();
+        if (file == null) {
+            Toast.makeText(this, "No se pudo acceder al almacenamiento de ajustes.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        File temp = new File(file.getParentFile(), file.getName() + ".tmp");
+        try {
+            StringBuilder data = new StringBuilder();
+            for (Map.Entry<String, String> entry : values.entrySet()) {
+                data.append(entry.getKey()).append('=').append(entry.getValue()).append('\n');
+            }
+            try (FileOutputStream output = new FileOutputStream(temp)) {
+                output.write(data.toString().getBytes("UTF-8"));
+                output.getFD().sync();
+            }
+            if (file.exists() && !file.delete()) throw new java.io.IOException("No se pudo reemplazar el archivo");
+            if (!temp.renameTo(file)) throw new java.io.IOException("No se pudo guardar el archivo");
+            Toast.makeText(this, "Ajuste guardado. Se aplicará al iniciar el juego.", Toast.LENGTH_SHORT).show();
+        } catch (Exception error) {
+            temp.delete();
+            DiagnosticsManager.record("Error guardando ajustes: " + error.getMessage());
+            Toast.makeText(this, "No se pudo guardar el ajuste.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void addSettingNote(LinearLayout content, String message) {
+        TextView note = createPanelText(message, 11, Color.LTGRAY);
+        note.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        note.setGravity(Gravity.TOP);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        params.bottomMargin = dp(10);
+        content.addView(note, params);
+    }
+
+    private void addEngineSlider(LinearLayout content, String label, String key,
+                                 int fallback, int min, int max, String suffix) {
+        int initial = Math.max(min, Math.min(max, engineSetting(key, fallback)));
+        TextView value = createPanelText(label + " · " + initial + suffix, 14, NORMAL_COLOR);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(30));
+        titleParams.topMargin = dp(14);
+        content.addView(value, titleParams);
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(max - min);
+        slider.setProgress(initial - min);
+        slider.setProgressTintList(ColorStateList.valueOf(HIGHLIGHT_COLOR));
+        slider.setThumbTintList(ColorStateList.valueOf(HIGHLIGHT_COLOR));
+        content.addView(slider, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(36)));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            int selected = initial;
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                selected = min + progress;
+                value.setText(label + " · " + selected + suffix);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                if (selected != initial) saveEngineSetting(key, selected);
+            }
+        });
+    }
+
+    private void addEngineToggle(LinearLayout content, String label, String key, int fallback) {
+        boolean initial = engineSetting(key, fallback) != 0;
+        addPanelAction(content, label + " · " + (initial ? "ACTIVADO" : "DESACTIVADO"), true, () -> {
+            int next = engineSetting(key, fallback) == 0 ? 1 : 0;
+            saveEngineSetting(key, next);
+            showSettingsPanel(activePanel);
+        });
+    }
+
+    private void addPreferenceToggle(LinearLayout content, String label, String key, boolean fallback) {
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS_GAME_SETTINGS, MODE_PRIVATE);
+        boolean initial = prefs.getBoolean(key, fallback);
+        addPanelAction(content, label + " · " + (initial ? "ACTIVADO" : "DESACTIVADO"), true, () -> {
+            boolean next = !prefs.getBoolean(key, fallback);
+            prefs.edit().putBoolean(key, next).apply();
+            showSettingsPanel(activePanel);
+        });
+    }
+
+    private void addPreferenceSlider(LinearLayout content, String label, String key,
+                                     int fallback, int min, int max, String suffix) {
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS_GAME_SETTINGS, MODE_PRIVATE);
+        int initial = Math.max(min, Math.min(max, prefs.getInt(key, fallback)));
+        TextView value = createPanelText(label + " · " + initial + suffix, 14, NORMAL_COLOR);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(30));
+        titleParams.topMargin = dp(14);
+        content.addView(value, titleParams);
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(max - min);
+        slider.setProgress(initial - min);
+        slider.setProgressTintList(ColorStateList.valueOf(HIGHLIGHT_COLOR));
+        slider.setThumbTintList(ColorStateList.valueOf(HIGHLIGHT_COLOR));
+        content.addView(slider, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(36)));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            int selected = initial;
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                selected = min + progress;
+                value.setText(label + " · " + selected + suffix);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                prefs.edit().putInt(key, selected).apply();
+            }
+        });
+    }
+
+    private File selectedGameDataDirectory() {
+        JSONObject selected = selectedLibraryEntry();
+        if (selected == null) return null;
+        String folder = selected.optString("folder", "");
+        File internal = new File(new File(getFilesDir(), "gamedata"), folder);
+        if (new File(internal, ".installed").isFile()) return internal;
+        File external = getExternalFilesDir(null);
+        return external == null ? null : new File(new File(external, "gamedata"), folder);
+    }
+
+    private List<String[]> availableUiLanguages() {
+        List<String[]> languages = new ArrayList<>();
+        File gameData = selectedGameDataDirectory();
+        if (gameData == null) return languages;
+        File directory = new File(new File(gameData, "translations"), "ui");
+        File[] files = directory.listFiles((dir, name) -> name.toLowerCase(java.util.Locale.ROOT).endsWith(".json"));
+        if (files == null) return languages;
+        for (File file : files) {
+            try {
+                byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+                JSONObject json = new JSONObject(new String(bytes, "UTF-8"));
+                String locale = json.optString("locale", "");
+                String name = json.optString("name", "");
+                if (!locale.isEmpty() && !name.isEmpty() && json.has("labels")) {
+                    languages.add(new String[] {locale, name});
+                }
+            } catch (Exception ignored) { }
+        }
+        return languages;
+    }
+
+    private void showSettingsPanel(int category) {
+        if (menuScreen != 4 || category < 1 || category > 5 || currentMenuRoot == null) return;
+        if (activeSidePanel != null) currentMenuRoot.removeView(activeSidePanel);
+        activePanel = category;
+        FrameLayout panelRoot = new FrameLayout(this);
+        panelRoot.setBackground(sidePanelFrameBackground());
+        panelRoot.setElevation(dp(8));
+        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.62f),
+                FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END);
+        panelParams.setMargins(0, dp(22), dp(22), dp(22));
+        panelRoot.setLayoutParams(panelParams);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.setClipToPadding(false);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(26), dp(26), dp(26), dp(22));
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        panelRoot.addView(scroll, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        String title = category == 1 ? "RESOLUCIÓN" : category == 2 ? "SONIDO"
+                : category == 3 ? "CONTROLES" : category == 4 ? "RENDIMIENTO" : "IDIOMA";
+        String subtitle = category == 1 ? "Ajusta la resolución interna del juego."
+                : category == 2 ? "Controla por separado cada grupo de sonido."
+                : category == 3 ? "Personaliza los controles táctiles de la pantalla."
+                : category == 4 ? "Ajustes para equilibrar fluidez y calidad visual."
+                : "Selecciona un idioma instalado para los textos del juego.";
+        content.addView(createPanelText(title, 23, HIGHLIGHT_COLOR),
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+        addSettingNote(content, subtitle);
+
+        if (category == 1) {
+            addEngineSlider(content, "Escala interna", "scale", 1, 1, 4, "x");
+            addSettingNote(content, "1x usa la resolución original de PS2 y consume menos memoria gráfica. Los cambios se aplican al iniciar el juego.");
+        } else if (category == 2) {
+            addEngineSlider(content, "Música", "music", 100, 0, 100, "%");
+            addEngineSlider(content, "Efectos", "effects", 100, 0, 100, "%");
+            addEngineSlider(content, "Voces", "voices", 100, 0, 100, "%");
+            addEngineSlider(content, "Sonidos del escenario", "stage_sounds", 100, 0, 100, "%");
+            addSettingNote(content, "Los cuatro niveles se guardan por separado y se aplican al volver a iniciar el juego.");
+        } else if (category == 3) {
+            addPreferenceToggle(content, "Mostrar controles táctiles", "touch_visible", true);
+            addPreferenceSlider(content, "Tamaño de botones", "touch_size", 100, 80, 120, "%");
+            addPreferenceSlider(content, "Opacidad", "touch_opacity", 48, 20, 90, "%");
+            addSettingNote(content, "También puedes ocultar o mostrar los controles durante la partida con el botón superior central.");
+        } else if (category == 4) {
+            addEngineToggle(content, "Salto de fotogramas", "frame_skip", 1);
+            addEngineToggle(content, "Filtrado 2D suave", "smooth_2d", 1);
+            addEngineToggle(content, "Sincronización vertical", "vsync", 0);
+            addSettingNote(content, "El salto de fotogramas ayuda cuando la GPU no alcanza a presentar cada imagen. Desactivar el filtrado 2D puede reducir trabajo gráfico. Se aplican al iniciar el juego.");
+        } else {
+            String current = readEngineSettings().get("menu_lang");
+            if (current == null) current = "en";
+            else current = current.replace("\"", "");
+            final String selectedLocale = current;
+            addPanelAction(content, (current.equals("en") ? "✓  " : "") + "English (original)", true,
+                    () -> { saveEngineTextSetting("menu_lang", "en"); showSettingsPanel(5); });
+            List<String[]> languages = availableUiLanguages();
+            if (languages.isEmpty()) {
+                addSettingNote(content, "No se encontraron paquetes de idioma adicionales en la instalación seleccionada. Puedes instalar traducciones compatibles en translations/ui.");
+            } else {
+                for (String[] language : languages) {
+                    final String locale = language[0], name = language[1];
+                    addPanelAction(content, (selectedLocale.equals(locale) ? "✓  " : "") + name, true,
+                            () -> { saveEngineTextSetting("menu_lang", locale); showSettingsPanel(5); });
+                }
+            }
+            addSettingNote(content, "El idioma elegido se aplica al volver a iniciar el juego.");
+        }
+
+        currentMenuRoot.addView(panelRoot);
+        activeSidePanel = panelRoot;
+        panelRoot.setTranslationX(dp(90));
+        panelRoot.setAlpha(0f);
+        panelRoot.animate().translationX(0f).alpha(1f).setDuration(TRANSITION_IN_DURATION).start();
+    }
+
+    private void showSettingsMenu() {
+        FrameLayout root = createMenuRoot(true);
+        addMenuOption(currentMenuColumn, "Resolución", true);
+        addMenuOption(currentMenuColumn, "Sonido", true);
+        addMenuOption(currentMenuColumn, "Controles", true);
+        addMenuOption(currentMenuColumn, "Rendimiento", true);
+        addMenuOption(currentMenuColumn, "Idioma", true);
+        currentMenuRoot = root;
+        menuScreen = 4;
+        activePanel = 0;
+        activeSidePanel = null;
+        setContentView(root);
+        applyImmersiveMode();
+        showSettingsPanel(1);
+    }
+
+    private void transitionToSettingsMenu() {
+        if (transitioning || currentMenuRoot == null) return;
+        transitioning = true;
+        clearHighlight();
+        FrameLayout outgoingRoot = currentMenuRoot;
+        outgoingRoot.animate().translationX(-dp(70)).alpha(0f)
+                .setDuration(TRANSITION_OUT_DURATION)
+                .withEndAction(() -> {
+                    showSettingsMenu();
+                    FrameLayout incomingRoot = currentMenuRoot;
+                    incomingRoot.setTranslationX(dp(70));
+                    incomingRoot.setAlpha(0f);
+                    incomingRoot.animate().translationX(0f).alpha(1f)
+                            .setDuration(TRANSITION_IN_DURATION)
+                            .withEndAction(() -> transitioning = false).start();
+                }).start();
+    }
+
     private void showAdvancedMenu() {
         FrameLayout root = createMenuRoot(true);
         addMenuOption(currentMenuColumn, "Info", true);
