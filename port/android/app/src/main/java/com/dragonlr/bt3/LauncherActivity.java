@@ -262,7 +262,13 @@ public class LauncherActivity extends Activity {
         TextView subtitle = createPanelText(
                 panel == 1
                         ? "Inicia Budokai Tenkaichi 3 con la ISO seleccionada."
-                        : "Administra las imágenes ISO de tu biblioteca.",
+                        : panel == 2
+                        ? "Administra las imágenes ISO de tu biblioteca."
+                        : panel == 3
+                        ? "Información técnica del dispositivo."
+                        : panel == 4
+                        ? "Diagnóstico y métricas disponibles."
+                        : "Registros de sesiones y errores guardados.",
                 12, Color.rgb(210, 210, 210));
         subtitle.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         subtitle.setLetterSpacing(0.01f);
@@ -526,6 +532,13 @@ public class LauncherActivity extends Activity {
         } else if (menuScreen == 2
                 && "Biblioteca".contentEquals(option.getText())) {
             showSidePanel(2);
+        } else if (menuScreen == 1
+                && "Avanzado".contentEquals(option.getText())) {
+            transitionToAdvancedMenu();
+        } else if (menuScreen == 3) {
+            if ("Info".contentEquals(option.getText())) showSidePanel(3);
+            else if ("Debug".contentEquals(option.getText())) showSidePanel(4);
+            else if ("Historial".contentEquals(option.getText())) showSidePanel(5);
         }
     }
 
@@ -594,7 +607,7 @@ public class LauncherActivity extends Activity {
                 .alpha(0f)
                 .setDuration(TRANSITION_OUT_DURATION)
                 .withEndAction(() -> {
-                    if (menuScreen == 2) {
+                    if (menuScreen == 2 || menuScreen == 3) {
                         showBudokaiTenkaichi3Menu();
                     } else {
                         showMainMenu();
@@ -924,6 +937,7 @@ public class LauncherActivity extends Activity {
         launcherTypeface = Typeface.createFromAsset(
                 getAssets(), "fonts/Barge-Black.otf");
         applyImmersiveMode();
+        DiagnosticsManager.importNativeLog(this);
         showMainMenu();
     }
 
