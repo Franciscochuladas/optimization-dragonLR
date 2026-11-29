@@ -20,6 +20,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef BT3_ANDROID
+#include <sys/statvfs.h>
+#endif
 #include <SDL3/SDL.h>
 #include "native.h"
 
@@ -223,6 +226,105 @@ void copy_out(Iso &iso, Uint64 offset, Uint64 size, const std::string &path, std
     }
 }
 
+// Android storage preflight and resumable, atomic writes for the main game-data extraction.
+#ifdef BT3_ANDROID
+bool file_matches(const std::string &path, Uint64 size) {
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(path.c_str(), &info) && info.size == size;
+}
+
+void check_android_space(const std::string &root, Iso &iso, const std::vector<const IsoFile *> &take) {
+    Uint64 bytes = 0, files = 0;
+    for (const IsoFile *f : take) {
+        std::string u = upper(f->path);
+        bool afs = u.rfind("DATA/", 0) == 0 && u.size() > 4 && u.compare(u.size() - 4, 4, ".AFS") == 0;
+        if (!afs) {
+            std::string out = root + "gamedata/disc/" + u;
+            if (!file_matches(out, f->size)) {
+                bytes += f->size;
+                files++;
+            }
+            continue;
+        }
+        Uint8 head[8];
+        Uint32 count;
+        iso.read(f->offset, head, sizeof(head));
+        memcpy(&count, head + 4, 4);
+        if (memcmp(head, "AFS", 3) != 0 || head[3] != 0 || (Uint64)count * 8 + 8 > f->size) {
+            throw Stop{"An archive on the disc (" + f->path + ") is damaged."};
+        }
+        std::vector<Uint32> table((size_t)count * 2);
+        iso.read(f->offset + 8, table.data(), table.size() * sizeof(Uint32));
+        std::string stem = lower(u.substr(5, u.size() - 9)), dir = root + "gamedata/" + stem + "/";
+        for (Uint32 i = 0; i < count; i++) {
+            Uint64 offset = table[i * 2], size = table[i * 2 + 1];
+            if (offset + size > f->size) {
+                throw Stop{"An archive on the disc (" + f->path + ") is damaged."};
+            }
+            char name[32];
+            snprintf(name, sizeof(name), "%05u.bin", i);
+            if (!file_matches(dir + name, size)) {
+                bytes += size;
+                files++;
+            }
+        }
+    }
+    struct statvfs space;
+    if (statvfs(root.c_str(), &space) != 0) {
+        throw Stop{"Android could not check the available storage. Check the app's storage permission and try again."};
+    }
+    Uint64 available = (Uint64)space.f_bavail * (Uint64)space.f_frsize;
+    // Reserve one 4 KiB filesystem block per output file, 5% safety margin and 16 MiB for metadata/temp files.
+    Uint64 required = bytes + files * 4096 + bytes / 20 + (16ull << 20);
+    if (available < required) {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "Not enough free storage. Remaining game data needs about %.2f GB; Android reports %.2f GB free. "
+                 "Free up storage and retry. Completed files will be reused.",
+                 required / 1073741824.0, available / 1073741824.0);
+        throw Stop{msg};
+    }
+    char line[128];
+    snprintf(line, sizeof(line), "@note storage OK: about %.2f GB needed, %.2f GB free",
+             required / 1073741824.0, available / 1073741824.0);
+    say(line);
+}
+#endif
+
+void copy_out_atomic(Iso &iso, Uint64 offset, Uint64 size, const std::string &path, std::vector<Uint8> &buf) {
+#ifdef BT3_ANDROID
+    if (file_matches(path, size)) {
+        return;
+    }
+#endif
+    const std::string part = path + ".part";
+    SDL_IOStream *out = SDL_IOFromFile(part.c_str(), "wb");
+    if (out == NULL) {
+        throw Stop{"Could not write " + part + ". Is the disk full or the folder read-only?"};
+    }
+    Uint64 remaining = size;
+    while (remaining > 0) {
+        size_t n = remaining < buf.size() ? (size_t)remaining : buf.size();
+        iso.read(offset, buf.data(), n);
+        if (SDL_WriteIO(out, buf.data(), n) != n) {
+            SDL_CloseIO(out);
+            SDL_RemovePath(part.c_str());
+            throw Stop{"Could not write " + part + ". Is the disk full?"};
+        }
+        offset += n;
+        remaining -= n;
+    }
+    if (!SDL_CloseIO(out)) {
+        SDL_RemovePath(part.c_str());
+        throw Stop{"Could not finish writing " + part + ". Is the disk full?"};
+    }
+    SDL_RemovePath(path.c_str());
+    if (!SDL_RenamePath(part.c_str(), path.c_str())) {
+        SDL_RemovePath(part.c_str());
+        throw Stop{"Could not finalize " + path + ". Check available storage and permissions."};
+    }
+}
+
 // "@step k n Title": the steps of this run are numbered as the window lists them (setup.cpp, reset_rows).
 int sStep, sSteps;
 void step(const char *title) {
@@ -284,6 +386,9 @@ void step_data(Iso &iso, const std::string &root) {
             total += f.size;
         }
     }
+#ifdef BT3_ANDROID
+    check_android_space(root, iso, take);
+#endif
     std::vector<Uint8> buf(1 << 20);
     int files = 0, lastPercent = -1;
     auto progress = [&](Uint64 n) {
@@ -303,7 +408,7 @@ void step_data(Iso &iso, const std::string &root) {
         if (!afs) {
             std::string out = data + "disc/" + u; // upper case, as the game asks for them
             SDL_CreateDirectory(out.substr(0, out.rfind('/')).c_str());
-            copy_out(iso, f->offset, f->size, out, buf);
+            copy_out_atomic(iso, f->offset, f->size, out, buf);
             files++;
             progress(f->size);
             continue;
@@ -327,7 +432,7 @@ void step_data(Iso &iso, const std::string &root) {
             if ((Uint64)table[i * 2] + table[i * 2 + 1] > f->size) {
                 throw Stop{"An archive on the disc (" + f->path + ") is damaged."};
             }
-            copy_out(iso, f->offset + table[i * 2], table[i * 2 + 1], dir + name, buf);
+            copy_out_atomic(iso, f->offset + table[i * 2], table[i * 2 + 1], dir + name, buf);
             files++;
             inArchive += table[i * 2 + 1];
             progress(table[i * 2 + 1]);
