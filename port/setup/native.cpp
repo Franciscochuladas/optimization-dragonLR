@@ -655,6 +655,10 @@ void Native_Start(const std::string &root, const std::string &iso, const std::st
     if (sThread.joinable()) {
         sThread.join();
     }
+    {
+        std::lock_guard<std::mutex> lock(sLock);
+        sLines.clear();
+    }
     sCancel = false;
     sRunning = true;
     sThread = std::thread(work, root, iso, eu, installName);
