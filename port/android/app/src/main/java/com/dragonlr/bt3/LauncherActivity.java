@@ -1,7 +1,10 @@
 package com.dragonlr.bt3;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.ClipboardManager;
+import android.content.ClipData;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.pm.ActivityInfo;
@@ -61,6 +64,8 @@ public class LauncherActivity extends Activity {
     private ProgressBar extractionProgressBar;
     private TextView extractionProgressLabel;
     private static final int REQUEST_IMPORT_ISO = 1401;
+    private static final int REQUEST_SAVE_LOG = 1402;
+    private String pendingLogText = "";
     private static final String PREFS_LIBRARY = "dragonlr_iso_library";
     private static final String PREF_LIBRARY_JSON = "entries";
     private static final String PREF_SELECTED_FOLDER = "selected_folder";
@@ -226,7 +231,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void showSidePanel(int panel) {
-        if (transitioning || menuScreen != 2 || panel < 1 || panel > 2) return;
+        if (transitioning || (menuScreen != 2 && menuScreen != 3) || panel < 1 || panel > 5) return;
         if (activePanel == panel && activeSidePanel != null) return;
         if (activeSidePanel != null) {
             activeSidePanel.animate().cancel();
@@ -249,7 +254,8 @@ public class LauncherActivity extends Activity {
         panelRoot.addView(content, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        TextView title = createPanelText(panel == 1 ? "JUGAR" : "BIBLIOTECA", 23, HIGHLIGHT_COLOR);
+        String panelTitle = panel == 1 ? "JUGAR" : panel == 2 ? "BIBLIOTECA" : panel == 3 ? "INFO" : panel == 4 ? "DEBUG" : "HISTORIAL";
+        TextView title = createPanelText(panelTitle, 23, HIGHLIGHT_COLOR);
         content.addView(title, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
 
@@ -275,7 +281,7 @@ public class LauncherActivity extends Activity {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             noteParams.topMargin = dp(14);
             content.addView(note, noteParams);
-        } else {
+        } else if (panel == 2) {
             addPanelAction(content, "IMPORTAR ISO", true, this::openIsoPicker);
             TextView section = createPanelText("ISO IMPORTADAS", 14, HIGHLIGHT_COLOR);
             LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(
@@ -314,6 +320,39 @@ public class LauncherActivity extends Activity {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             hintParams.topMargin = dp(12);
             content.addView(hint, hintParams);
+        } else if (panel == 3) {
+            TextView info = createPanelText(DiagnosticsManager.deviceInfo(this), 12, Color.LTGRAY);
+            info.setTypeface(Typeface.create("monospace", Typeface.NORMAL));
+            content.addView(info, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        } else if (panel == 4) {
+            android.app.ActivityManager manager =
+                    (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+            if (manager != null) manager.getMemoryInfo(memory);
+            addPanelAction(content, "DIAGNOSTICO DEL JUEGO", false, null);
+            TextView debug = createPanelText(
+                    "RAM disponible: " + String.format(java.util.Locale.getDefault(), "%.2f GB", memory.availMem / 1073741824.0)
+                    + "\nRAM total: " + String.format(java.util.Locale.getDefault(), "%.2f GB", memory.totalMem / 1073741824.0)
+                    + "\nFPS: requiere telemetría del renderizador nativo."
+                    + "\nVelocidad del juego: requiere telemetría del motor."
+                    + "\nLos errores y la salida nativa se guardan en Historial.",
+                    12, Color.LTGRAY);
+            debug.setTypeface(Typeface.create("monospace", Typeface.NORMAL));
+            content.addView(debug, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        } else if (panel == 5) {
+            File[] logs = DiagnosticsManager.listLogs(this);
+            if (logs.length == 0) {
+                TextView empty = createPanelText("Todavía no hay registros guardados.", 12, Color.LTGRAY);
+                content.addView(empty);
+            } else {
+                for (File log : logs) {
+                    String label = log.getName() + "  ·  "
+                            + android.text.format.DateFormat.format("dd/MM/yyyy HH:mm", log.lastModified());
+                    addPanelAction(content, label, true, () -> showLogActions(log));
+                }
+            }
         }
 
         currentMenuRoot.addView(panelRoot);
@@ -324,7 +363,69 @@ public class LauncherActivity extends Activity {
                 .setDuration(TRANSITION_IN_DURATION).start();
     }
 
-    private void hideSidePanel(Runnable after) {
+
+    private void showAdvancedMenu() {
+        FrameLayout root = createMenuRoot(true);
+        addMenuOption(currentMenuColumn, "Info", true);
+        addMenuOption(currentMenuColumn, "Debug", true);
+        addMenuOption(currentMenuColumn, "Historial", true);
+        currentMenuRoot = root;
+        menuScreen = 3;
+        activePanel = 0;
+        activeSidePanel = null;
+        setContentView(root);
+        applyImmersiveMode();
+    }
+
+    private void transitionToAdvancedMenu() {
+        if (transitioning || currentMenuRoot == null) return;
+        transitioning = true;
+        clearHighlight();
+        FrameLayout outgoingRoot = currentMenuRoot;
+        outgoingRoot.animate().translationX(-dp(70)).alpha(0f)
+                .setDuration(TRANSITION_OUT_DURATION)
+                .withEndAction(() -> {
+                    showAdvancedMenu();
+                    FrameLayout incomingRoot = currentMenuRoot;
+                    incomingRoot.setTranslationX(dp(70));
+                    incomingRoot.setAlpha(0f);
+                    incomingRoot.animate().translationX(0f).alpha(1f)
+                            .setDuration(TRANSITION_IN_DURATION)
+                            .withEndAction(() -> transitioning = false).start();
+                }).start();
+    }
+
+    private void showLogActions(File log) {
+        try {
+            String value = DiagnosticsManager.read(log);
+            new AlertDialog.Builder(this)
+                    .setTitle(log.getName())
+                    .setMessage("¿Qué deseas hacer con este registro?")
+                    .setPositiveButton("COPIAR", (dialog, which) -> {
+                        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText(log.getName(), value));
+                        Toast.makeText(this, "Log copiado.", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNeutralButton("COMPARTIR", (dialog, which) -> {
+                        Intent share = new Intent(Intent.ACTION_SEND);
+                        share.setType("text/plain");
+                        share.putExtra(Intent.EXTRA_SUBJECT, log.getName());
+                        share.putExtra(Intent.EXTRA_TEXT, value);
+                        startActivity(Intent.createChooser(share, "Compartir registro"));
+                    })
+                    .setNegativeButton("GUARDAR .TXT", (dialog, which) -> {
+                        pendingLogText = value;
+                        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        save.addCategory(Intent.CATEGORY_OPENABLE);
+                        save.setType("text/plain");
+                        save.putExtra(Intent.EXTRA_TITLE, log.getName());
+                        startActivityForResult(save, REQUEST_SAVE_LOG);
+                    }).show();
+        } catch (Exception error) {
+            Toast.makeText(this, "No se pudo leer el registro.", Toast.LENGTH_LONG).show();
+        }
+    }
+\n    private void hideSidePanel(Runnable after) {
         if (activeSidePanel == null) {
             if (after != null) after.run();
             return;
@@ -785,6 +886,16 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_SAVE_LOG && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            try (java.io.OutputStream output = getContentResolver().openOutputStream(data.getData())) {
+                if (output != null) output.write(pendingLogText.getBytes("UTF-8"));
+                Toast.makeText(this, "Registro guardado como .txt.", Toast.LENGTH_SHORT).show();
+            } catch (Exception error) {
+                Toast.makeText(this, "No se pudo guardar el registro.", Toast.LENGTH_LONG).show();
+            }
+            pendingLogText = "";
+            return;
+        }
         if (requestCode != REQUEST_IMPORT_ISO || resultCode != RESULT_OK || data == null) return;
         Uri uri = data.getData();
         if (uri == null) return;
