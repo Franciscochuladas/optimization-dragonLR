@@ -194,7 +194,7 @@ public class LauncherActivity extends Activity {
         return text;
     }
 
-    private void addPanelAction(LinearLayout content, String label, boolean enabled, Runnable action) {
+    private void addPanelAction(LinearLayout content, String label, boolean enabled, Runnable callback) {
         TextView action = createPanelText(label, 15, enabled ? NORMAL_COLOR : DISABLED_COLOR);
         action.setPadding(dp(16), dp(8), dp(16), dp(8));
         action.setMinHeight(dp(48));
@@ -205,8 +205,8 @@ public class LauncherActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(10);
         content.addView(action, params);
-        if (enabled && action != null) {
-            action.setOnClickListener(v -> action.run());
+        if (enabled && callback != null) {
+            action.setOnClickListener(v -> callback.run());
         }
     }
 
@@ -509,9 +509,19 @@ public class LauncherActivity extends Activity {
         }
     }
 
+    private void refreshLibraryPanel() {
+        if (activeSidePanel != null && currentMenuRoot != null) {
+            activeSidePanel.animate().cancel();
+            currentMenuRoot.removeView(activeSidePanel);
+            activeSidePanel = null;
+        }
+        activePanel = 0;
+        showSidePanel(2);
+    }
+
     private void selectLibraryEntry(String folder) {
         libraryPrefs().edit().putString(PREF_SELECTED_FOLDER, folder).apply();
-        showSidePanel(2);
+        refreshLibraryPanel();
         Toast.makeText(this, "ISO seleccionada.", Toast.LENGTH_SHORT).show();
     }
 
@@ -618,7 +628,7 @@ public class LauncherActivity extends Activity {
                     .putString(PREF_SELECTED_FOLDER, folder)
                     .apply();
             Toast.makeText(this, "ISO añadida. Se comprobará su versión al iniciar el juego.", Toast.LENGTH_LONG).show();
-            if (activePanel != 0) showSidePanel(2);
+            if (activePanel != 0) refreshLibraryPanel();
         } catch (Exception error) {
             destination.delete();
             Toast.makeText(this, "No se pudo importar la ISO: " + error.getMessage(), Toast.LENGTH_LONG).show();
