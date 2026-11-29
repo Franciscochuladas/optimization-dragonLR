@@ -609,6 +609,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void onOptionSelected(TextView option) {
+        DiagnosticsManager.record("Opción seleccionada: " + option.getText());
         if (menuScreen == 0
                 && "Budokai Tenkaichi 3".contentEquals(option.getText())) {
             transitionToBudokaiTenkaichi3Menu();
@@ -769,6 +770,7 @@ public class LauncherActivity extends Activity {
             Toast.makeText(this, "Esta ISO todavía no está extraída. Vuelve a importarla desde Biblioteca.", Toast.LENGTH_LONG).show();
             return;
         }
+        DiagnosticsManager.record("Iniciando juego desde la instalación: " + folder);
         Intent game = new Intent(this, GameActivity.class);
         game.putExtra(EXTRA_INSTALL_FOLDER, folder);
         startActivity(game);
@@ -1022,6 +1024,7 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        DiagnosticsManager.record("Launcher en primer plano.");
         DiagnosticsManager.importNativeLog(this);
         if (menuScreen == 3 && activePanel == 5 && activeSidePanel != null) {
             refreshSidePanel(5);
@@ -1031,12 +1034,22 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        DiagnosticsManager.installCrashHandler(this);
+        DiagnosticsManager.startSession(this);
+        DiagnosticsManager.record("Launcher iniciado.");
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         launcherTypeface = Typeface.createFromAsset(
                 getAssets(), "fonts/Barge-Black.otf");
         applyImmersiveMode();
         DiagnosticsManager.importNativeLog(this);
         showMainMenu();
+    }
+
+    @Override
+    protected void onDestroy() {
+        DiagnosticsManager.record("Launcher cerrado.");
+        DiagnosticsManager.finishSession("La aplicación salió del Launcher.");
+        super.onDestroy();
     }
 
     @Override
