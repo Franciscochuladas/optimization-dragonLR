@@ -685,14 +685,44 @@ static int vk_init(void) {
         fprintf(stderr, "bt3: SDL_Init: %s\n", SDL_GetError());
         return 0;
     }
+    {
+        int n = SDL_GetNumGPUDrivers();
+        fprintf(stderr, "bt3: SDL GPU drivers available: %d\\n", n);
+        for (i = 0; i < n; ++i) {
+            fprintf(stderr, "bt3: SDL GPU driver %d: %s\\n", i, SDL_GetGPUDriver(i));
+        }
+    }
+#ifdef BT3_ANDROID
+    {
+        /* Android GPUs often omit optional Vulkan features that SDL enables by default.
+           The game shaders do not use clip-distance or indirect-first-instance, and
+           depth is kept inside 0..1 by the GS vertex transform. */
+        SDL_PropertiesID props = SDL_CreateProperties();
+        if (props == 0) {
+            fprintf(stderr, "bt3: Vulkan properties creation failed: %s\\n", SDL_GetError());
+            return 0;
+        }
+        SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, getenv("BT3_GPU_DEBUG") != NULL);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VERBOSE_BOOLEAN, true);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+        sDev = SDL_CreateGPUDeviceWithProperties(props);
+        SDL_DestroyProperties(props);
+    }
+#else
     sDev = SDL_CreateGPUDevice(SHADER_FORMAT, getenv("BT3_GPU_DEBUG") != NULL, NULL);
+#endif
     if (sDev == NULL) {
         /* Keep this separate from window claiming: passing a NULL device to
            SDL_ClaimWindowForGPUDevice only reports the secondary "Invalid GPU device". */
         fprintf(stderr, "bt3: Vulkan device creation failed: %s\\n", SDL_GetError());
         return 0;
     }
-    fprintf(stderr, "bt3: Vulkan GPU device created successfully\\n");
+    fprintf(stderr, "bt3: Vulkan GPU device created successfully (driver: %s)\\n", SDL_GetGPUDeviceDriver(sDev));
     sShadowStencil = SDL_GPUTextureSupportsFormat(sDev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT,
         SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
     sDepthFormat = sShadowStencil ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
