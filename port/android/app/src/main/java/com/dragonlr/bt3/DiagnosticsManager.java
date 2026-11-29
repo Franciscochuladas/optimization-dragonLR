@@ -146,9 +146,9 @@ final class DiagnosticsManager {
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                         .edit().remove(key).apply();
             } else {
-                LOG_EXPIRY_HANDLER.postDelayed(() -> scheduleLogExpiry(context, log), remaining);
+                scheduleLogExpiry(context, log);
             }
-        }, LOG_RETENTION_MS);
+        }, Math.max(0L, expiry - System.currentTimeMillis()));
     }
 
     private static void cleanupExpiredLogs(Context context) {
