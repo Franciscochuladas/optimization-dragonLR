@@ -2002,7 +2002,6 @@ static void vk_frame_end(void) {
         }
     }
     {   /* Average state-change counts over 30 frames; cheap counters, no per-draw logging. */
-        static const char *const names[9] = {"vertex binds", "vertex uniforms", "pipeline binds", "texture binds", "fragment uniforms", "blend changes", "scissor changes", "draw calls", ""};
         int k;
         for (k = 0; k < 9; k++) { statSum[k] += stat[k]; }
         if (++statFrames == 30) {
