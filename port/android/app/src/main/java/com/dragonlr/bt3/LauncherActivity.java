@@ -131,13 +131,23 @@ public class LauncherActivity extends Activity {
 
     private void showBudokaiTenkaichi3Menu() {
         FrameLayout root = createMenuRoot(true);
-        addMenuOption(currentMenuColumn, "Jugar", true);
+        addMenuOption(currentMenuColumn, "Empezar", true);
         addMenuOption(currentMenuColumn, "Mods", true);
         addMenuOption(currentMenuColumn, "Opciones", true);
         addMenuOption(currentMenuColumn, "Avanzado", true);
         addMenuOption(currentMenuColumn, "Registro de actualización", true);
         currentMenuRoot = root;
         menuScreen = 1;
+        setContentView(root);
+        applyImmersiveMode();
+    }
+
+    private void showEmpezarMenu() {
+        FrameLayout root = createMenuRoot(true);
+        addMenuOption(currentMenuColumn, "Jugar", true);
+        addMenuOption(currentMenuColumn, "Biblioteca", true);
+        currentMenuRoot = root;
+        menuScreen = 2;
         setContentView(root);
         applyImmersiveMode();
     }
@@ -218,8 +228,36 @@ public class LauncherActivity extends Activity {
         if (menuScreen == 0
                 && "Budokai Tenkaichi 3".contentEquals(option.getText())) {
             transitionToBudokaiTenkaichi3Menu();
+        } else if (menuScreen == 1
+                && "Empezar".contentEquals(option.getText())) {
+            transitionToEmpezarMenu();
         }
-        // The five game-menu destinations will be connected as their screens are defined.
+        // Jugar, Biblioteca and the other destinations will be connected as their screens are defined.
+    }
+
+    private void transitionToEmpezarMenu() {
+        if (transitioning || currentMenuRoot == null) return;
+        transitioning = true;
+        clearHighlight();
+
+        FrameLayout outgoingRoot = currentMenuRoot;
+        outgoingRoot.animate()
+                .translationX(-dp(70))
+                .alpha(0f)
+                .setDuration(TRANSITION_OUT_DURATION)
+                .withEndAction(() -> {
+                    showEmpezarMenu();
+                    FrameLayout incomingRoot = currentMenuRoot;
+                    incomingRoot.setTranslationX(dp(70));
+                    incomingRoot.setAlpha(0f);
+                    incomingRoot.animate()
+                            .translationX(0f)
+                            .alpha(1f)
+                            .setDuration(TRANSITION_IN_DURATION)
+                            .withEndAction(() -> transitioning = false)
+                            .start();
+                })
+                .start();
     }
 
     private void transitionToBudokaiTenkaichi3Menu() {
@@ -258,7 +296,11 @@ public class LauncherActivity extends Activity {
                 .alpha(0f)
                 .setDuration(TRANSITION_OUT_DURATION)
                 .withEndAction(() -> {
-                    showMainMenu();
+                    if (menuScreen == 2) {
+                        showBudokaiTenkaichi3Menu();
+                    } else {
+                        showMainMenu();
+                    }
                     FrameLayout incomingRoot = currentMenuRoot;
                     incomingRoot.setTranslationX(-dp(70));
                     incomingRoot.setAlpha(0f);
