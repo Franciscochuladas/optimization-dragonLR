@@ -1,7 +1,11 @@
 package com.dragonlr.bt3;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.database.Cursor;
+import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -16,6 +20,14 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 
 public class LauncherActivity extends Activity {
     private static final int NORMAL_COLOR = Color.WHITE;
@@ -32,6 +44,12 @@ public class LauncherActivity extends Activity {
     private int menuScreen = 0;
     private int activePanel = 0;
     private FrameLayout activeSidePanel;
+    private static final int REQUEST_IMPORT_ISO = 1401;
+    private static final String PREFS_LIBRARY = "dragonlr_iso_library";
+    private static final String PREF_LIBRARY_JSON = "entries";
+    private static final String PREF_SELECTED_FOLDER = "selected_folder";
+    private static final String EXTRA_ISO_PATH = "dragonlr.iso.path";
+    private static final String EXTRA_INSTALL_FOLDER = "dragonlr.iso.install";
 
     private void applyImmersiveMode() {
         Window window = getWindow();
@@ -176,7 +194,7 @@ public class LauncherActivity extends Activity {
         return text;
     }
 
-    private void addPanelAction(LinearLayout content, String label, boolean enabled) {
+    private void addPanelAction(LinearLayout content, String label, boolean enabled, Runnable action) {
         TextView action = createPanelText(label, 15, enabled ? NORMAL_COLOR : DISABLED_COLOR);
         action.setPadding(dp(16), dp(8), dp(16), dp(8));
         action.setMinHeight(dp(48));
@@ -187,10 +205,8 @@ public class LauncherActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(10);
         content.addView(action, params);
-        if (enabled) {
-            action.setOnClickListener(v -> android.widget.Toast.makeText(this,
-                    "Esta función se conectará en la siguiente etapa.",
-                    android.widget.Toast.LENGTH_SHORT).show());
+        if (enabled && action != null) {
+            action.setOnClickListener(v -> action.run());
         }
     }
 
@@ -235,7 +251,7 @@ public class LauncherActivity extends Activity {
         content.addView(subtitle, subtitleParams);
 
         if (panel == 1) {
-            addPanelAction(content, "JUGAR", true);
+            addPanelAction(content, "JUGAR", true, this::launchSelectedGame);
             TextView note = createPanelText(
                     "La partida utilizará la instalación que esté seleccionada en Biblioteca.",
                     11, Color.LTGRAY);
@@ -245,20 +261,35 @@ public class LauncherActivity extends Activity {
             noteParams.topMargin = dp(14);
             content.addView(note, noteParams);
         } else {
-            addPanelAction(content, "IMPORTAR ISO", true);
+            addPanelAction(content, "IMPORTAR ISO", true, this::openIsoPicker);
             TextView section = createPanelText("ISO IMPORTADAS", 14, HIGHLIGHT_COLOR);
             LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
             sectionParams.topMargin = dp(18);
             content.addView(section, sectionParams);
 
-            TextView empty = createPanelText("Todavía no hay ISO en la biblioteca.", 12, Color.LTGRAY);
-            empty.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(dp(12), dp(18), dp(12), dp(18));
-            empty.setBackground(panelBackground(Color.argb(35, 255, 255, 255), 8));
-            content.addView(empty, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(76)));
+            JSONArray entries = readLibrary();
+            if (entries.length() == 0) {
+                TextView empty = createPanelText("Todavía no hay ISO en la biblioteca.", 12, Color.LTGRAY);
+                empty.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(dp(12), dp(18), dp(12), dp(18));
+                empty.setBackground(panelBackground(Color.argb(35, 255, 255, 255), 8));
+                content.addView(empty, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(76)));
+            } else {
+                String selectedFolder = libraryPrefs().getString(PREF_SELECTED_FOLDER, "");
+                for (int i = 0; i < entries.length(); i++) {
+                    JSONObject entry = entries.optJSONObject(i);
+                    if (entry == null) continue;
+                    String name = entry.optString("name", "ISO");
+                    String folder = entry.optString("folder", "");
+                    boolean selected = folder.equals(selectedFolder);
+                    addPanelAction(content, (selected ? "✓  " : "") + name
+                            + (selected ? "  · SELECCIONADA" : ""), true,
+                            () -> selectLibraryEntry(folder));
+                }
+            }
 
             TextView hint = createPanelText(
                     "Las ISO compatibles (USA: SLUS-21678) aparecerán aquí para que puedas elegir cuál utilizar.",
@@ -463,6 +494,147 @@ public class LauncherActivity extends Activity {
                             .start();
                 })
                 .start();
+    }
+
+
+    private SharedPreferences libraryPrefs() {
+        return getSharedPreferences(PREFS_LIBRARY, MODE_PRIVATE);
+    }
+
+    private JSONArray readLibrary() {
+        try {
+            return new JSONArray(libraryPrefs().getString(PREF_LIBRARY_JSON, "[]"));
+        } catch (Exception ignored) {
+            return new JSONArray();
+        }
+    }
+
+    private void selectLibraryEntry(String folder) {
+        libraryPrefs().edit().putString(PREF_SELECTED_FOLDER, folder).apply();
+        showSidePanel(2);
+        Toast.makeText(this, "ISO seleccionada.", Toast.LENGTH_SHORT).show();
+    }
+
+    private JSONObject selectedLibraryEntry() {
+        String selected = libraryPrefs().getString(PREF_SELECTED_FOLDER, "");
+        JSONArray entries = readLibrary();
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry != null && selected.equals(entry.optString("folder", ""))) return entry;
+        }
+        return null;
+    }
+
+    private void launchSelectedGame() {
+        JSONObject entry = selectedLibraryEntry();
+        if (entry == null) {
+            Toast.makeText(this, "Primero importa y selecciona una ISO en Biblioteca.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String path = entry.optString("path", "");
+        String folder = entry.optString("folder", "");
+        if (path.isEmpty() || !new File(path).isFile()) {
+            Toast.makeText(this, "No se encuentra el archivo ISO importado. Vuelve a importarlo.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent game = new Intent(this, GameActivity.class);
+        game.putExtra(EXTRA_ISO_PATH, path);
+        game.putExtra(EXTRA_INSTALL_FOLDER, folder);
+        startActivity(game);
+    }
+
+    private void openIsoPicker() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("*/*");
+        picker.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                "application/x-iso9660-image", "application/octet-stream"
+        });
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(picker, REQUEST_IMPORT_ISO);
+    }
+
+    private String displayName(Uri uri) {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(uri,
+                new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) name = cursor.getString(index);
+            }
+        } catch (Exception ignored) { }
+        if (name == null || name.trim().isEmpty()) name = "Budokai Tenkaichi 3.iso";
+        return name;
+    }
+
+    private String nextInstallFolder(JSONArray entries) {
+        int next = 1;
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry == null) continue;
+            String folder = entry.optString("folder", "");
+            if (folder.startsWith("iso ")) {
+                try { next = Math.max(next, Integer.parseInt(folder.substring(4)) + 1); }
+                catch (NumberFormatException ignored) { }
+            }
+        }
+        File gameData = new File(getExternalFilesDir(null), "gamedata");
+        while (new File(gameData, "iso " + next).exists()) next++;
+        return "iso " + next;
+    }
+
+    private void importIso(Uri uri) {
+        File base = getExternalFilesDir(null);
+        if (base == null) {
+            Toast.makeText(this, "Android no pudo acceder al almacenamiento de la aplicación.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        File library = new File(base, "library");
+        if (!library.exists() && !library.mkdirs()) {
+            Toast.makeText(this, "No se pudo crear la biblioteca.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String originalName = displayName(uri);
+        String safeName = originalName.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (!safeName.toLowerCase().endsWith(".iso")) safeName += ".iso";
+        File destination = new File(library, System.currentTimeMillis() + "_" + safeName);
+        try (InputStream input = getContentResolver().openInputStream(uri);
+             FileOutputStream output = new FileOutputStream(destination)) {
+            if (input == null) throw new java.io.IOException("No se pudo abrir el archivo.");
+            byte[] buffer = new byte[1024 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.getFD().sync();
+
+            JSONArray entries = readLibrary();
+            String folder = nextInstallFolder(entries);
+            JSONObject entry = new JSONObject();
+            entry.put("name", originalName);
+            entry.put("path", destination.getAbsolutePath());
+            entry.put("folder", folder);
+            entries.put(entry);
+            libraryPrefs().edit()
+                    .putString(PREF_LIBRARY_JSON, entries.toString())
+                    .putString(PREF_SELECTED_FOLDER, folder)
+                    .apply();
+            Toast.makeText(this, "ISO añadida. Se comprobará su versión al iniciar el juego.", Toast.LENGTH_LONG).show();
+            if (activePanel != 0) showSidePanel(2);
+        } catch (Exception error) {
+            destination.delete();
+            Toast.makeText(this, "No se pudo importar la ISO: " + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_IMPORT_ISO || resultCode != RESULT_OK || data == null) return;
+        Uri uri = data.getData();
+        if (uri == null) return;
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException ignored) { }
+        importIso(uri);
     }
 
     @Override
