@@ -73,8 +73,9 @@ public class LauncherActivity extends Activity {
         clearHighlight();
         highlightedOption = target;
         if (highlightedOption != null) {
-            highlightedOption.setTextColor(Color.rgb(255, 207, 80));
+            highlightedOption.setTextColor(HIGHLIGHT_COLOR);
             highlightedOption.setShadowLayer(dp(10), 0, 0, Color.rgb(255, 183, 35));
+            highlightedOption.animate().scaleX(1.025f).scaleY(1.025f).setDuration(110).start();
         }
     }
 
@@ -82,6 +83,7 @@ public class LauncherActivity extends Activity {
         if (highlightedOption != null) {
             highlightedOption.setTextColor(NORMAL_COLOR);
             highlightedOption.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
+            highlightedOption.animate().scaleX(1.0f).scaleY(1.0f).setDuration(110).start();
             highlightedOption = null;
         }
     }
