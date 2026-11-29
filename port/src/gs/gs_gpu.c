@@ -1139,8 +1139,8 @@ static void vk_frame_end(void) {
     int lastScissor[4];
     float lastBlend = -1.0f;
     uint32_t n;
-    unsigned stat[9] = {0}; /* per-frame Vulkan command/state changes */
-    static uint64_t statSum[9];
+    unsigned stat[8] = {0}; /* per-frame Vulkan command/state changes */
+    static uint64_t statSum[8];
     static unsigned statFrames;
 
     GsGpu_TitlePoll();
@@ -2003,10 +2003,10 @@ static void vk_frame_end(void) {
     }
     {   /* Average state-change counts over 30 frames; cheap counters, no per-draw logging. */
         int k;
-        for (k = 0; k < 9; k++) { statSum[k] += stat[k]; }
+        for (k = 0; k < 8; k++) { statSum[k] += stat[k]; }
         if (++statFrames == 30) {
             if (GS_VERBOSE_ENABLED) {
-                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu\\n",
+                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu\n",
                         (unsigned long long)statSum[0] / 30, (unsigned long long)statSum[1] / 30,
                         (unsigned long long)statSum[2] / 30, (unsigned long long)statSum[3] / 30,
                         (unsigned long long)statSum[4] / 30, (unsigned long long)statSum[5] / 30,
