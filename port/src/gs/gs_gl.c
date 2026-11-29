@@ -470,6 +470,21 @@ static int tex_upload(GsTex handle, int level, uint32_t w, uint32_t h, int forma
     return 1;
 }
 
+/* OpenGL uploads synchronously, so borrowed pack-cache pixels need no retained ownership. */
+static int tex_upload_borrowed(GsTex handle, int level, uint32_t w, uint32_t h, int format, const void *px, uint32_t bytes) {
+    GLuint t = (GLuint)handle;
+    glBindTexture(GL_TEXTURE_2D, t);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    if (format == GS_TEXFMT_RGBA8) {
+        glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA8, (GLsizei)w, (GLsizei)h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    } else {
+        GLenum ifmt = format == GS_TEXFMT_BC1 ? GL_COMPRESSED_RGBA_S3TC_DXT1_EXT :
+                      format == GS_TEXFMT_BC2 ? GL_COMPRESSED_RGBA_S3TC_DXT3_EXT : GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+        glCompressedTexImage2D(GL_TEXTURE_2D, level, ifmt, (GLsizei)w, (GLsizei)h, 0, (GLsizei)bytes, px);
+    }
+    return 1;
+}
+
 static void tex_destroy(GsTex tex) { GLuint t = (GLuint)tex; glDeleteTextures(1, &t); }
 static int tex_slots_left(void) { return 1 << 20; }
 static GsTex white_tex(void) { return (GsTex)sWhite; }
@@ -1225,6 +1240,7 @@ GsBackend sGlBackend = {
     white_tex,
     tex_create,
     tex_upload,
+    tex_upload_borrowed,
     tex_destroy,
     tex_slots_left,
     target_ensure,
