@@ -67,6 +67,7 @@ public class LauncherActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_VERTICAL);
         root.setBackgroundColor(Color.BLACK);
+        root.setClickable(true);
         root.setPadding(dp(38), 0, dp(20), 0);
         attachMenuInput(root);
         return root;
