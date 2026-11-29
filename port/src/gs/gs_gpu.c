@@ -1217,7 +1217,7 @@ static void vk_frame_end(void) {
     int cur = -1, best = -1, bound = -1, i;
     bool acquired;
     uint64_t sEndT[5];
-    uint64_t uploadDetail[9] = {0}, uploadMark = 0;
+    uint64_t uploadDetail[14] = {0}, uploadMark = 0;
     uint32_t uploadBytes = 0;
     int uploadItems = 0;
     int lastPipe = -1, lastUni = -1, lastSampler = -1, haveFu = 0, haveScissor = 0, haveDateSampler = 0, haveIndexBuffer = 0, pipe, split; /* what the pass has set (the replay loop) */
@@ -1353,13 +1353,17 @@ static void vk_frame_end(void) {
     copy = SDL_BeginGPUCopyPass(cmd);
     uploadDetail[1] = gpu_now() - uploadMark;
     uploadMark = gpu_now();
+    uploadMark = gpu_now();
     if (gsVertCount != 0 || gsVuVertCount != 0 || gsVuIdxCount != 0) {
         const uint32_t vuVertOffset = MAX_VERTS * sizeof(Vtx);
         const uint32_t vuIdxOffset = vuVertOffset + MAX_VU_VERTS * 48;
         SDL_GPUTransferBufferLocation src;
         SDL_GPUBufferRegion dst;
+        uint64_t geomStep = gpu_now();
         uint8_t *p = (uint8_t *)SDL_MapGPUTransferBuffer(sDev, sGeomXfer, true);
+        uploadDetail[9] = gpu_now() - geomStep;
         if (p != NULL) {
+            geomStep = gpu_now();
             if (gsVertCount != 0) {
                 memcpy(p, gsVerts, gsVertCount * sizeof(Vtx));
             }
@@ -1369,7 +1373,11 @@ static void vk_frame_end(void) {
             if (gsVuIdxCount != 0) {
                 memcpy(p + vuIdxOffset, gsVuIdx, gsVuIdxCount * sizeof(uint32_t));
             }
+            uploadDetail[10] = gpu_now() - geomStep;
+            geomStep = gpu_now();
             SDL_UnmapGPUTransferBuffer(sDev, sGeomXfer);
+            uploadDetail[11] = gpu_now() - geomStep;
+            geomStep = gpu_now();
             if (gsVertCount != 0) {
                 src.transfer_buffer = sGeomXfer;
                 src.offset = 0;
@@ -1394,10 +1402,12 @@ static void vk_frame_end(void) {
                 dst.size = gsVuIdxCount * sizeof(uint32_t);
                 SDL_UploadToGPUBuffer(copy, &src, &dst, true);
             }
+            uploadDetail[12] = gpu_now() - geomStep;
         } else {
             fprintf(stderr, "bt3: geometry upload map failed: %s\\n", SDL_GetError());
         }
     }
+    uploadDetail[13] = gpu_now() - uploadMark;
     if (sPendingCount != 0) {
         /* The frame's textures through one upload buffer, each level at its own offset (16-byte aligned), mapped
            once: a buffer made, mapped and let go for every level (a pack's picture has up to 11) cost the frame
@@ -2173,13 +2183,15 @@ static void vk_frame_end(void) {
                         (double)(sEndT[1] - sEndT[0]) / 1e6, (double)(sEndT[2] - sEndT[1]) / 1e6, (double)(sEndT[3] - sEndT[2]) / 1e6,
                         (double)(sEndT[4] - sEndT[3]) / 1e6, (double)(now - sEndT[4]) / 1e6, gDrawImgMade, (double)gDrawImgNs / 1e6, gDrawImgPooled, gDrawImgFreed,
                         (unsigned)(gDrawUpBytes / 1024));
-                fprintf(stderr, "upload-detail: frame %u items %d bytes %u KB; acquire %.2f ms, begin %.2f, transfer-create %.2f, map %.2f, memcpy %.2f, enqueue %.2f, unmap %.2f, framebuffer %.2f, end-copy %.2f ms\n",
+                fprintf(stderr, "upload-detail: frame %u items %d bytes %u KB; acquire %.2f ms, begin %.2f, geom-map %.2f, geom-memcpy %.2f, geom-unmap %.2f, geom-enqueue %.2f, geom-total %.2f, transfer-create %.2f, map %.2f, memcpy %.2f, enqueue %.2f, unmap %.2f, framebuffer %.2f, end-copy %.2f ms\n",
                         gGsFrame, uploadItems, uploadBytes / 1024,
                         (double)uploadDetail[0] / 1e6, (double)uploadDetail[1] / 1e6,
-                        (double)uploadDetail[2] / 1e6, (double)uploadDetail[3] / 1e6,
-                        (double)uploadDetail[4] / 1e6, (double)uploadDetail[5] / 1e6,
-                        (double)uploadDetail[6] / 1e6, (double)uploadDetail[7] / 1e6,
-                        (double)uploadDetail[8] / 1e6);
+                        (double)uploadDetail[9] / 1e6, (double)uploadDetail[10] / 1e6,
+                        (double)uploadDetail[11] / 1e6, (double)uploadDetail[12] / 1e6,
+                        (double)uploadDetail[13] / 1e6, (double)uploadDetail[2] / 1e6,
+                        (double)uploadDetail[3] / 1e6, (double)uploadDetail[4] / 1e6,
+                        (double)uploadDetail[5] / 1e6, (double)uploadDetail[6] / 1e6,
+                        (double)uploadDetail[7] / 1e6, (double)uploadDetail[8] / 1e6);
             }
         }
     }
