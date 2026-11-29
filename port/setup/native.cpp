@@ -233,13 +233,13 @@ bool file_matches(const std::string &path, Uint64 size) {
     return SDL_GetPathInfo(path.c_str(), &info) && info.size == size;
 }
 
-void check_android_space(const std::string &root, Iso &iso, const std::vector<const IsoFile *> &take) {
+void check_android_space(const std::string &root, const std::string &data, Iso &iso, const std::vector<const IsoFile *> &take) {
     Uint64 bytes = 0, files = 0, largest = 0;
     for (const IsoFile *f : take) {
         std::string u = upper(f->path);
         bool afs = u.rfind("DATA/", 0) == 0 && u.size() > 4 && u.compare(u.size() - 4, 4, ".AFS") == 0;
         if (!afs) {
-            std::string out = root + "gamedata/disc/" + u;
+            std::string out = data + "disc/" + u;
             if (!file_matches(out, f->size)) {
                 bytes += f->size;
                 if (f->size > largest) largest = f->size;
@@ -256,7 +256,7 @@ void check_android_space(const std::string &root, Iso &iso, const std::vector<co
         }
         std::vector<Uint32> table((size_t)count * 2);
         iso.read(f->offset + 8, table.data(), table.size() * sizeof(Uint32));
-        std::string stem = lower(u.substr(5, u.size() - 9)), dir = root + "gamedata/" + stem + "/";
+        std::string stem = lower(u.substr(5, u.size() - 9)), dir = data + stem + "/";
         for (Uint32 i = 0; i < count; i++) {
             Uint64 offset = table[i * 2], size = table[i * 2 + 1];
             if (offset + size > f->size) {
@@ -371,8 +371,8 @@ void step_disc(Iso &iso, const std::string &path) {
     say("@ok the USA release, checksums match");
 }
 
-void step_data(Iso &iso, const std::string &root) {
-    std::string data = root + "gamedata/", marker = data + ".installed";
+void step_data(Iso &iso, const std::string &root, const std::string &installName) {
+    std::string data = root + "gamedata/" + (installName.empty() ? "" : installName + "/"), marker = data + ".installed";
     SDL_PathInfo info;
     step("Game data");
     if (SDL_GetPathInfo(marker.c_str(), &info)) {
@@ -389,7 +389,7 @@ void step_data(Iso &iso, const std::string &root) {
         }
     }
 #ifdef BT3_ANDROID
-    check_android_space(root, iso, take);
+    check_android_space(root, data, iso, take);
 #endif
     std::vector<Uint8> buf(1 << 20);
     int files = 0, lastPercent = -1;
@@ -613,7 +613,7 @@ void step_eu(const std::string &root, const std::string &path) {
     say("@ok European languages and opening soundtrack: the game makes the languages at its next start");
 }
 
-void work(std::string root, std::string path, std::string eu) {
+void work(std::string root, std::string path, std::string eu, std::string installName) {
     try {
         sStep = 0;
 #ifdef BT3_ANDROID
@@ -625,7 +625,7 @@ void work(std::string root, std::string path, std::string eu) {
             Iso iso;
             step_disc(iso, path);
             check_cancel();
-            step_data(iso, root);
+            step_data(iso, root, installName);
             check_cancel();
         }
         if (!eu.empty()) {
@@ -651,13 +651,13 @@ void work(std::string root, std::string path, std::string eu) {
 
 } // namespace
 
-void Native_Start(const std::string &root, const std::string &iso, const std::string &eu) {
+void Native_Start(const std::string &root, const std::string &iso, const std::string &eu, const std::string &installName) {
     if (sThread.joinable()) {
         sThread.join();
     }
     sCancel = false;
     sRunning = true;
-    sThread = std::thread(work, root, iso, eu);
+    sThread = std::thread(work, root, iso, eu, installName);
 }
 
 bool Native_Poll(std::string &line) {
@@ -681,9 +681,10 @@ void Native_Join() {
     }
 }
 
-bool Native_Installed(const std::string &root) {
+bool Native_Installed(const std::string &root, const std::string &installName) {
     SDL_PathInfo info;
-    return SDL_GetPathInfo((root + "gamedata/.installed").c_str(), &info);
+    std::string data = root + "gamedata/" + (installName.empty() ? "" : installName + "/");
+    return SDL_GetPathInfo((data + ".installed").c_str(), &info);
 }
 
 bool Native_EuInstalled(const std::string &root) {
