@@ -836,9 +836,14 @@ f32 StgShadow_CalcAlpha(f32 height) {
 /* Writes the output block of the shadow query. */
 void StgShadow_Finish(StgShadowCtx *ctx) {
     f32 alpha;
+    s32 quality = Port_Setting("stage_quality", 100);
 
     memset(&gStgShadow, 0, sizeof(StgShadowOut));
     alpha = StgShadow_CalcAlpha(ctx->groundY - ctx->bottomY);
+    if (quality < 0) quality = 0;
+    if (quality > 100) quality = 100;
+    /* Ground shadows fade with stage quality and are fully removed at 0%. */
+    alpha *= (f32)quality / 100.0f;
     (&gStgShadow)->alpha = alpha;
     if (alpha <= 0.0f) {
         (&gStgShadow)->count = 0;
