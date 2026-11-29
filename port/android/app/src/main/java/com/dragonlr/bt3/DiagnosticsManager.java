@@ -69,6 +69,22 @@ final class DiagnosticsManager {
         });
     }
 
+    static synchronized File createInstallerLog(Context context) throws IOException {
+        File dir = logDirectory(context);
+        if (!dir.exists() && !dir.mkdirs()) throw new IOException("No se pudo crear la carpeta de registros.");
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
+        File log = new File(dir, "iso_install_" + stamp + ".txt");
+        String header = "DRAGONLR - DIAGNOSTICO DE INSTALACION ISO\nInicio: " + dateNow() + "\n\n"
+                + deviceInfo(context) + "\n" + appInfo(context)
+                + "\n=== ETAPAS DEL INSTALADOR NATIVO ===\n";
+        try (FileOutputStream output = new FileOutputStream(log, false)) {
+            output.write(header.getBytes("UTF-8"));
+            output.flush();
+            output.getFD().sync();
+        }
+        return log;
+    }
+
     static synchronized void importNativeLog(Context context) {
         File source = new File(context.getExternalFilesDir(null), "bt3.log");
         if (!source.isFile() || source.length() == 0) return;
