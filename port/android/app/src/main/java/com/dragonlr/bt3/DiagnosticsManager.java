@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Debug;
+import android.os.Handler;
+import android.os.Looper;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -16,12 +18,16 @@ import java.util.Locale;
 final class DiagnosticsManager {
     private static final String PREFS = "dragonlr_diagnostics";
     private static final String PREF_NATIVE_LOG_TIME = "native_log_time";
+    private static final String PREF_LOG_EXPIRY_PREFIX = "log_expiry_";
+    private static final long LOG_RETENTION_MS = 60L * 60L * 1000L;
+    private static final Handler LOG_EXPIRY_HANDLER = new Handler(Looper.getMainLooper());
     private static File activeLog;
 
     private DiagnosticsManager() { }
 
     static synchronized File startSession(Context context) {
         if (activeLog != null && activeLog.isFile()) return activeLog;
+        cleanupExpiredLogs(context);
         File dir = logDirectory(context);
         if (!dir.exists() && !dir.mkdirs()) return null;
         String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
@@ -36,6 +42,7 @@ final class DiagnosticsManager {
                 + deviceInfo(context) + "\n"
                 + appInfo(context) + "\n"
                 + "=== ACTIVIDAD DE LA SESION ===\n");
+        scheduleLogExpiry(context, activeLog);
         return activeLog;
     }
 
@@ -65,6 +72,7 @@ final class DiagnosticsManager {
                     .append(error.toString()).append("\n");
             for (StackTraceElement item : error.getStackTrace()) report.append(" at ").append(item).append("\n");
             append(crash, report.toString());
+            scheduleLogExpiry(context, crash);
             if (previous != null) previous.uncaughtException(thread, error);
         });
     }
@@ -82,10 +90,12 @@ final class DiagnosticsManager {
             output.flush();
             output.getFD().sync();
         }
+        scheduleLogExpiry(context, log);
         return log;
     }
 
     static synchronized void importNativeLog(Context context) {
+        cleanupExpiredLogs(context);
         File source = new File(context.getExternalFilesDir(null), "bt3.log");
         if (!source.isFile() || source.length() == 0) return;
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -106,7 +116,51 @@ final class DiagnosticsManager {
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             output.flush();
             prefs.edit().putLong(PREF_NATIVE_LOG_TIME, modified).apply();
+            scheduleLogExpiry(context, target);
         } catch (Exception ignored) { }
+    }
+
+    /**
+     * Each diagnostic text file expires one hour after creation. A Handler removes it
+     * while the app is alive; the persisted deadline is checked again on next launch
+     * in case Android terminated the process before the timer fired.
+     */
+    private static void scheduleLogExpiry(Context context, File log) {
+        if (context == null || log == null) return;
+        long expiry = System.currentTimeMillis() + LOG_RETENTION_MS;
+        String key = PREF_LOG_EXPIRY_PREFIX + log.getName();
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putLong(key, expiry).apply();
+        LOG_EXPIRY_HANDLER.postDelayed(() -> {
+            long savedExpiry = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getLong(key, expiry);
+            if (System.currentTimeMillis() >= savedExpiry) {
+                if (log.isFile()) log.delete();
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().remove(key).apply();
+            }
+        }, LOG_RETENTION_MS);
+    }
+
+    private static void cleanupExpiredLogs(Context context) {
+        if (context == null) return;
+        File dir = logDirectory(context);
+        File[] files = dir.listFiles((folder, name) -> name.endsWith(".txt"));
+        if (files == null) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        for (File file : files) {
+            String key = PREF_LOG_EXPIRY_PREFIX + file.getName();
+            long expiry = prefs.getLong(key, 0L);
+            // Logs made by older app versions have no saved deadline; use their file time.
+            if (expiry == 0L) expiry = file.lastModified() + LOG_RETENTION_MS;
+            if (expiry <= now) {
+                if (file.isFile()) file.delete();
+                prefs.edit().remove(key).apply();
+            } else if (!prefs.contains(key)) {
+                prefs.edit().putLong(key, expiry).apply();
+            }
+        }
     }
 
     static File logDirectory(Context context) {
@@ -144,6 +198,7 @@ final class DiagnosticsManager {
     }
 
     static File[] listLogs(Context context) {
+        cleanupExpiredLogs(context);
         File dir = logDirectory(context);
         File[] files = dir.listFiles((folder, name) -> name.endsWith(".txt"));
         if (files == null) return new File[0];
