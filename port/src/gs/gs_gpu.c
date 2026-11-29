@@ -41,7 +41,8 @@ static SDL_GPUTextureFormat sDepthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 static int sShadowStencil;
 static SDL_GPUShader *sVs, *sFs, *sFsNz, *sFsWb; /* (Nz: gs.frag without its depth output, key bit 23; Wb: and with the glow chain's sampling, bit 25) */
 static SDL_GPUBuffer *sVbuf;
-static SDL_GPUTransferBuffer *sVxfer;
+/* One mapped upload buffer for the three geometry streams; offsets keep their regions independent. */
+static SDL_GPUTransferBuffer *sGeomXfer;
 static SDL_GPUSampler *sSamplers[16]; /* bit 0 filtered, bit 1 / 2 clamped in u / v, bit 3 with the smaller copies (mip levels) */
 static SDL_GPUTexture *sWhite;
 static SDL_GPUGraphicsPipeline *sOutlinePipe, *sKeyPipe;
@@ -59,9 +60,7 @@ static SDL_GPUTexture *sAuxCopy;  /* the alpha bytes, copied so that a pass can 
 /* The attachments of gsTargets[i]: what the shared table holds is GS state only, this is the GPU side of it. */
 static SDL_GPUTexture *sTgCol[MAX_TARGETS], *sTgAux[MAX_TARGETS], *sTgDep[MAX_TARGETS];
 static SDL_GPUBuffer *sVuVbuf;
-static SDL_GPUTransferBuffer *sVuXfer;
 static SDL_GPUBuffer *sVuIbuf;          /* gsVuIdx */
-static SDL_GPUTransferBuffer *sVuIXfer;
 static SDL_GPUShader *sVu0Vs, *sVu4Vs, *sVu6Vs;
 
 typedef struct Pipe {
@@ -788,8 +787,8 @@ static int vk_init(void) {
     sVbuf = SDL_CreateGPUBuffer(sDev, &bi);
     SDL_zero(ti);
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    ti.size = MAX_VERTS * sizeof(Vtx);
-    sVxfer = SDL_CreateGPUTransferBuffer(sDev, &ti);
+    ti.size = MAX_VERTS * sizeof(Vtx) + MAX_VU_VERTS * 48 + MAX_VU_IDX * sizeof(uint32_t);
+    sGeomXfer = SDL_CreateGPUTransferBuffer(sDev, &ti);
     for (i = 0; i < 16; i++) {
         SDL_GPUSamplerCreateInfo si;
         SDL_zero(si);
@@ -810,14 +809,11 @@ static int vk_init(void) {
     sVu6Vs = shader(SHADER_CODE(kVu6Vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     bi.size = MAX_VU_VERTS * 48;
     sVuVbuf = SDL_CreateGPUBuffer(sDev, &bi);
-    ti.size = MAX_VU_VERTS * 48;
-    sVuXfer = SDL_CreateGPUTransferBuffer(sDev, &ti);
+    bi.size = MAX_VU_VERTS * 48;
+    sVuVbuf = SDL_CreateGPUBuffer(sDev, &bi);
     bi.usage = SDL_GPU_BUFFERUSAGE_INDEX;
     bi.size = MAX_VU_IDX * sizeof(uint32_t);
     sVuIbuf = SDL_CreateGPUBuffer(sDev, &bi);
-    bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-    ti.size = MAX_VU_IDX * sizeof(uint32_t);
-    sVuIXfer = SDL_CreateGPUTransferBuffer(sDev, &ti);
     {
         SDL_GPUTextureCreateInfo ci;
         SDL_zero(ci);
@@ -1327,44 +1323,50 @@ static void vk_frame_end(void) {
     cmd = SDL_AcquireGPUCommandBuffer(sDev);
     /* uploads: this frame's vertices and the textures decoded for it */
     copy = SDL_BeginGPUCopyPass(cmd);
-    if (gsVertCount != 0) {
+    if (gsVertCount != 0 || gsVuVertCount != 0 || gsVuIdxCount != 0) {
+        const uint32_t vuVertOffset = MAX_VERTS * sizeof(Vtx);
+        const uint32_t vuIdxOffset = vuVertOffset + MAX_VU_VERTS * 48;
         SDL_GPUTransferBufferLocation src;
         SDL_GPUBufferRegion dst;
-        void *p = SDL_MapGPUTransferBuffer(sDev, sVxfer, true);
-        memcpy(p, gsVerts, gsVertCount * sizeof(Vtx));
-        SDL_UnmapGPUTransferBuffer(sDev, sVxfer);
-        src.transfer_buffer = sVxfer;
-        src.offset = 0;
-        dst.buffer = sVbuf;
-        dst.offset = 0;
-        dst.size = gsVertCount * sizeof(Vtx);
-        SDL_UploadToGPUBuffer(copy, &src, &dst, true);
-    }
-    if (gsVuVertCount != 0) {
-        SDL_GPUTransferBufferLocation src;
-        SDL_GPUBufferRegion dst;
-        void *p = SDL_MapGPUTransferBuffer(sDev, sVuXfer, true);
-        memcpy(p, gsVuVerts, gsVuVertCount * 48);
-        SDL_UnmapGPUTransferBuffer(sDev, sVuXfer);
-        src.transfer_buffer = sVuXfer;
-        src.offset = 0;
-        dst.buffer = sVuVbuf;
-        dst.offset = 0;
-        dst.size = gsVuVertCount * 48;
-        SDL_UploadToGPUBuffer(copy, &src, &dst, true);
-    }
-    if (gsVuIdxCount != 0) {
-        SDL_GPUTransferBufferLocation src;
-        SDL_GPUBufferRegion dst;
-        void *p = SDL_MapGPUTransferBuffer(sDev, sVuIXfer, true);
-        memcpy(p, gsVuIdx, gsVuIdxCount * sizeof(uint32_t));
-        SDL_UnmapGPUTransferBuffer(sDev, sVuIXfer);
-        src.transfer_buffer = sVuIXfer;
-        src.offset = 0;
-        dst.buffer = sVuIbuf;
-        dst.offset = 0;
-        dst.size = gsVuIdxCount * sizeof(uint32_t);
-        SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+        uint8_t *p = (uint8_t *)SDL_MapGPUTransferBuffer(sDev, sGeomXfer, true);
+        if (p != NULL) {
+            if (gsVertCount != 0) {
+                memcpy(p, gsVerts, gsVertCount * sizeof(Vtx));
+            }
+            if (gsVuVertCount != 0) {
+                memcpy(p + vuVertOffset, gsVuVerts, gsVuVertCount * 48);
+            }
+            if (gsVuIdxCount != 0) {
+                memcpy(p + vuIdxOffset, gsVuIdx, gsVuIdxCount * sizeof(uint32_t));
+            }
+            SDL_UnmapGPUTransferBuffer(sDev, sGeomXfer);
+            if (gsVertCount != 0) {
+                src.transfer_buffer = sGeomXfer;
+                src.offset = 0;
+                dst.buffer = sVbuf;
+                dst.offset = 0;
+                dst.size = gsVertCount * sizeof(Vtx);
+                SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+            }
+            if (gsVuVertCount != 0) {
+                src.transfer_buffer = sGeomXfer;
+                src.offset = vuVertOffset;
+                dst.buffer = sVuVbuf;
+                dst.offset = 0;
+                dst.size = gsVuVertCount * 48;
+                SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+            }
+            if (gsVuIdxCount != 0) {
+                src.transfer_buffer = sGeomXfer;
+                src.offset = vuIdxOffset;
+                dst.buffer = sVuIbuf;
+                dst.offset = 0;
+                dst.size = gsVuIdxCount * sizeof(uint32_t);
+                SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+            }
+        } else {
+            fprintf(stderr, "bt3: geometry upload map failed: %s\\n", SDL_GetError());
+        }
     }
     if (sPendingCount != 0) {
         /* The frame's textures through one upload buffer, each level at its own offset (16-byte aligned), mapped
