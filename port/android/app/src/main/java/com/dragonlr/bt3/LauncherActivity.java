@@ -530,6 +530,47 @@ public class LauncherActivity extends Activity {
         });
     }
 
+    private void addEngineChoice(LinearLayout content, String label, String key, int fallback,
+                                 int[] values, String[] names) {
+        addSettingNote(content, label);
+        int current = engineSetting(key, fallback);
+        for (int i = 0; i < values.length; i++) {
+            final int selected = values[i];
+            final String name = names[i];
+            addPanelAction(content, (current == selected ? "✓  " : "") + name, true, () -> {
+                saveEngineSetting(key, selected);
+                showSettingsPanel(activePanel);
+            });
+        }
+    }
+
+    private void addEngineBitToggle(LinearLayout content, String label, int bit) {
+        int flags = engineSetting("fx_off", 0);
+        boolean enabled = (flags & bit) == 0;
+        addPanelAction(content, label + " · " + (enabled ? "ACTIVADO" : "DESACTIVADO"), true, () -> {
+            int next = engineSetting("fx_off", 0);
+            next = (next & bit) == 0 ? (next | bit) : (next & ~bit);
+            saveEngineSetting("fx_off", next);
+            showSettingsPanel(activePanel);
+        });
+    }
+
+    private void addMenuLayoutOptions(LinearLayout content) {
+        addSettingNote(content, "Presentación de los menús");
+        int wide = engineSetting("menus_wide", 0);
+        int fourThree = engineSetting("menus_43", 0);
+        int current = wide != 0 ? 2 : fourThree != 0 ? 1 : 0;
+        String[] names = {"Estirados", "Proporción 4:3", "Panorámicos (beta)"};
+        for (int i = 0; i < names.length; i++) {
+            final int choice = i;
+            addPanelAction(content, (current == i ? "✓  " : "") + names[i], true, () -> {
+                saveEngineSetting("menus_43", choice == 1 ? 1 : 0);
+                saveEngineSetting("menus_wide", choice == 2 ? 1 : 0);
+                showSettingsPanel(activePanel);
+            });
+        }
+    }
+
     private void addPreferenceToggle(LinearLayout content, String label, String key, boolean fallback) {
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS_GAME_SETTINGS, MODE_PRIVATE);
         boolean initial = prefs.getBoolean(key, fallback);
@@ -656,21 +697,45 @@ public class LauncherActivity extends Activity {
             addAspectOptions(content);
             addEngineToggle(content, "Filtrado 2D suave", "smooth_2d", 1);
             addEngineToggle(content, "Sincronización vertical (V-Sync)", "vsync", 0);
+            addEngineChoice(content, "Estilo del HUD", "hud_layout", 0,
+                    new int[] {0, 1, 2},
+                    new String[] {"En los bordes", "Barras de vida extendidas", "Centrado · estilo 4:3"});
+            addMenuLayoutOptions(content);
+            addEngineChoice(content, "Barras laterales", "side_bars", 0,
+                    new int[] {0, 1, 2},
+                    new String[] {"Negras", "Borde", "Paneles de personajes"});
+            addSettingNote(content, "Efectos gráficos (también disponibles en el apartado Effects del menú interno)");
+            addEngineBitToggle(content, "Contorno", 1);
+            addEngineBitToggle(content, "Tinte translúcido", 2);
+            addEngineBitToggle(content, "Tinte de profundidad", 4);
+            addEngineBitToggle(content, "Resplandor y brillo", 8);
+            addEngineBitToggle(content, "Desenfoque de distancia", 16);
+            addEngineBitToggle(content, "Desenfoque de movimiento", 32);
+            addEngineBitToggle(content, "Clima", 64);
+            addEngineSlider(content, "Intensidad del resplandor", "glow", 60, 0, 200, "%");
+            addEngineSlider(content, "Intensidad del brillo", "glare", 60, 0, 200, "%");
+            addEngineToggle(content, "Desenfoque de escenario nítido", "sharp_blur", 1);
             addSettingNote(content, "La relación de aspecto cambia el encuadre de los combates. Android mantiene el juego en pantalla completa e inmersiva.");
         } else if (category == 2) {
-            addEngineSlider(content, "Música", "music", 100, 0, 100, "%");
-            addEngineSlider(content, "Efectos", "effects", 100, 0, 100, "%");
-            addEngineSlider(content, "Voces", "voices", 100, 0, 100, "%");
-            addEngineSlider(content, "Sonidos del escenario", "stage_sounds", 100, 0, 100, "%");
-            addSettingNote(content, "Los cuatro niveles se guardan por separado y se aplican al volver a iniciar el juego.");
+            addEngineSlider(content, "Música", "music", 100, 0, 200, "%");
+            addEngineSlider(content, "Efectos", "effects", 100, 0, 200, "%");
+            addEngineSlider(content, "Voces", "voices", 100, 0, 200, "%");
+            addEngineSlider(content, "Sonidos del escenario", "stage_sounds", 100, 0, 200, "%");
+            addEngineToggle(content, "La música sigue la velocidad del juego", "music_follows_speed", 0);
+            addSettingNote(content, "Los niveles usan la misma escala de 0 a 200% que el menú interno, apartado Audio.");
         } else if (category == 3) {
             addPreferenceToggle(content, "Mostrar controles táctiles", "touch_visible", true);
             addPreferenceSlider(content, "Tamaño de botones", "touch_size", 100, 80, 120, "%");
             addPreferenceSlider(content, "Opacidad", "touch_opacity", 48, 20, 90, "%");
-            addSettingNote(content, "También puedes ocultar o mostrar los controles durante la partida con el botón superior central.");
+            addSettingNote(content, "Estos ajustes son exclusivos de la pantalla táctil. Las asignaciones del mando físico y la vibración se configuran en el menú interno, apartado Controls.");
         } else if (category == 4) {
             addEngineToggle(content, "Salto de fotogramas", "frame_skip", 1);
-            addSettingNote(content, "Cuando el dispositivo no alcanza la velocidad objetivo, permite omitir imágenes para evitar que el juego ralentice tanto. No aumenta la potencia de la GPU.");
+            addEngineChoice(content, "Renderizador", "gpu_api", 0,
+                    new int[] {0, 1}, new String[] {"Vulkan (recomendado)", "OpenGL ES"});
+            addEngineChoice(content, "Movimiento fluido", "interp", 0,
+                    new int[] {0, 1, 2, 3},
+                    new String[] {"Desactivado · 30 imágenes", "60 imágenes", "120 imágenes", "240 imágenes"});
+            addSettingNote(content, "Son opciones del apartado Video del menú interno. El renderizador y el movimiento fluido pueden requerir reiniciar el juego; el movimiento fluido puede aumentar la carga y la latencia.");
         } else {
             String current = readEngineSettings().get("menu_lang");
             if (current == null) current = "en";
@@ -688,7 +753,8 @@ public class LauncherActivity extends Activity {
                             () -> { saveEngineTextSetting("menu_lang", locale); showSettingsPanel(5); });
                 }
             }
-            addSettingNote(content, "El idioma elegido se aplica al volver a iniciar el juego.");
+            addPreferenceToggle(content, "Mostrar selector de idioma al iniciar", "language_prompt_always", false);
+            addSettingNote(content, "El idioma elegido se guarda en menu_lang, la misma preferencia que utiliza el apartado UI del menú interno. Se aplica al volver a iniciar el juego.");
         }
 
         currentMenuRoot.addView(panelRoot);
