@@ -24,6 +24,8 @@
 #ifdef BT3_ANDROID
 #include <sys/statvfs.h>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <errno.h>
 #endif
 #include <SDL3/SDL.h>
@@ -310,8 +312,85 @@ void copy_out_atomic(Iso &iso, Uint64 offset, Uint64 size, const std::string &pa
     if (file_matches(path, size)) {
         return;
     }
+    // Verify/create the destination directory explicitly. SDL_CreateDirectory's
+    // return value was previously ignored, which could hide the real failure.
+    const size_t slash = path.find_last_of('/');
+    if (slash != std::string::npos) {
+        const std::string parent = path.substr(0, slash);
+        struct stat parentInfo;
+        if (stat(parent.c_str(), &parentInfo) != 0) {
+            if (mkdir(parent.c_str(), 0777) != 0 && errno != EEXIST) {
+                const int e = errno;
+                throw Stop{"Could not create extraction folder " + parent +
+                           ". Android error " + std::to_string(e) + ": " + strerror(e)};
+            }
+        }
+        if (stat(parent.c_str(), &parentInfo) != 0 || !S_ISDIR(parentInfo.st_mode)) {
+            const int e = errno;
+            throw Stop{"Extraction folder is missing or is not a directory: " + parent +
+                       ". Android error " + std::to_string(e) + ": " + strerror(e)};
+        }
+    }
 #endif
     const std::string part = path + ".part";
+#ifdef BT3_ANDROID
+    // Use POSIX file descriptors consistently for Android extraction and rename.
+    int fd = open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) {
+        const int e = errno;
+        throw Stop{"Could not create temporary file " + part +
+                   ". Android error " + std::to_string(e) + ": " + strerror(e)};
+    }
+    Uint64 remaining = size;
+    while (remaining > 0) {
+        size_t n = remaining < buf.size() ? (size_t)remaining : buf.size();
+        iso.read(offset, buf.data(), n);
+        size_t written = 0;
+        while (written < n) {
+            ssize_t result = write(fd, buf.data() + written, n - written);
+            if (result < 0 && errno == EINTR) continue;
+            if (result <= 0) {
+                const int e = errno;
+                close(fd);
+                unlink(part.c_str());
+                throw Stop{"Could not write temporary file " + part +
+                           ". Android error " + std::to_string(e) + ": " + strerror(e)};
+            }
+            written += (size_t)result;
+        }
+        offset += n;
+        remaining -= n;
+    }
+    if (close(fd) != 0) {
+        const int e = errno;
+        unlink(part.c_str());
+        throw Stop{"Could not close temporary file " + part +
+                   ". Android error " + std::to_string(e) + ": " + strerror(e)};
+    }
+    struct stat tempInfo;
+    if (stat(part.c_str(), &tempInfo) != 0 || (Uint64)tempInfo.st_size != size) {
+        const int e = errno;
+        unlink(part.c_str());
+        throw Stop{"Temporary extraction file is missing or incomplete: " + part +
+                   ". Expected " + std::to_string(size) + " bytes; Android error " +
+                   std::to_string(e) + ": " + strerror(e)};
+    }
+    errno = 0;
+    if (rename(part.c_str(), path.c_str()) != 0) {
+        const int e = errno;
+        struct stat parentInfo, tempCheck;
+        bool parentExists = slash != std::string::npos &&
+                            stat(path.substr(0, slash).c_str(), &parentInfo) == 0;
+        bool tempExists = stat(part.c_str(), &tempCheck) == 0;
+        say("[diag] Rename failure details: temp_exists=" + std::string(tempExists ? "yes" : "no") +
+            ", parent_exists=" + std::string(parentExists ? "yes" : "no") +
+            ", errno=" + std::to_string(e) + " (" + strerror(e) + ")");
+        unlink(part.c_str());
+        throw Stop{"Could not finalize " + path + ". Android rename error " +
+                   std::to_string(e) + ": " + strerror(e)};
+    }
+    return;
+#else
     SDL_IOStream *out = SDL_IOFromFile(part.c_str(), "wb");
     if (out == NULL) {
         throw Stop{"Could not write " + part + ". Is the disk full or the folder read-only?"};
@@ -332,19 +411,6 @@ void copy_out_atomic(Iso &iso, Uint64 offset, Uint64 size, const std::string &pa
         SDL_RemovePath(part.c_str());
         throw Stop{"Could not finish writing " + part + ". Is the disk full?"};
     }
-#ifdef BT3_ANDROID
-    // POSIX rename is atomic on the same filesystem and replaces an existing destination.
-    // Do not delete the previous file first: if the rename fails, keep the last valid copy.
-    errno = 0;
-    if (rename(part.c_str(), path.c_str()) != 0) {
-        const int renameError = errno;
-        say("[diag] Atomic rename failed: " + part + " -> " + path +
-            "; errno=" + std::to_string(renameError) + " (" + strerror(renameError) + ")");
-        SDL_RemovePath(part.c_str());
-        throw Stop{"Could not finalize " + path + ". Android rename error " +
-                   std::to_string(renameError) + ": " + strerror(renameError)};
-    }
-#else
     SDL_RemovePath(path.c_str());
     if (!SDL_RenamePath(part.c_str(), path.c_str())) {
         SDL_RemovePath(part.c_str());
