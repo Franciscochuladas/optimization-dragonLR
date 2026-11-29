@@ -1202,8 +1202,8 @@ static void vk_frame_end(void) {
     int lastScissor[4];
     float lastBlend = -1.0f;
     uint32_t n;
-    unsigned stat[10] = {0}; /* per-frame Vulkan command/state changes */
-    static uint64_t statSum[10];
+    unsigned stat[11] = {0}; /* per-frame Vulkan command/state changes */
+    static uint64_t statSum[11];
     int areaW[MAX_TARGETS], areaH[MAX_TARGETS];
     static unsigned statFrames;
     /* Sample Vulkan-facing SDL calls without timing every draw (which would distort this hot path). */
@@ -1775,6 +1775,7 @@ static void vk_frame_end(void) {
         }
         if (d->target != cur) {
             SDL_GPUColorTargetInfo ct, cts[2];
+            stat[10]++; /* count target switches separately from passes (native operations split them) */
             SDL_GPUDepthStencilTargetInfo dt;
             if (pass != NULL) {
                 BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
@@ -2156,15 +2157,16 @@ static void vk_frame_end(void) {
     }
     {   /* Average state-change counts over 30 frames; cheap counters, no per-draw logging. */
         int k;
-        for (k = 0; k < 10; k++) { statSum[k] += stat[k]; }
+        for (k = 0; k < 11; k++) { statSum[k] += stat[k]; }
         if (++statFrames == 30) {
             if (GS_VERBOSE_ENABLED) {
-                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu, date-sampler %llu, passes %llu\n",
+                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu, date-sampler %llu, passes %llu, target-switches %llu\n",
                         (unsigned long long)statSum[0] / 30, (unsigned long long)statSum[1] / 30,
                         (unsigned long long)statSum[2] / 30, (unsigned long long)statSum[3] / 30,
                         (unsigned long long)statSum[4] / 30, (unsigned long long)statSum[5] / 30,
                         (unsigned long long)statSum[6] / 30, (unsigned long long)statSum[7] / 30,
-                        (unsigned long long)statSum[8] / 30, (unsigned long long)statSum[9] / 30);
+                        (unsigned long long)statSum[8] / 30, (unsigned long long)statSum[9] / 30,
+                        (unsigned long long)statSum[10] / 30);
             }
             memset(statSum, 0, sizeof(statSum));
             statFrames = 0;
