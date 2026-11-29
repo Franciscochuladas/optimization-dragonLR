@@ -1415,11 +1415,13 @@ static int render_thread_wanted(void) {
     extern int Port_Setting(const char *name, int def);
     extern int SDL_GetNumLogicalCPUCores(void);
     const char *e = getenv("BT3_GS_THREAD");
-    int want = e != NULL ? atoi(e) != 0 : Port_Setting("render_thread", 0) != 0;
+    int want = e != NULL ? atoi(e) != 0 : Port_Setting("render_thread", 1) != 0;
 #ifdef __APPLE__
     want = 0;
 #endif
-    if (want && e == NULL && (Port_Setting("gpu_api", 0) == 1 || SDL_GetNumLogicalCPUCores() <= 2)) {
+    /* This renderer thread is intended for Vulkan on devices with spare CPU cores.
+       OpenGL uses a thread-affine context, and small CPUs lose more to synchronization than they gain. */
+    if (want && (Port_Setting("gpu_api", 0) != 0 || SDL_GetNumLogicalCPUCores() <= 2)) {
         want = 0;
     }
     return want;
