@@ -1200,7 +1200,7 @@ static void vk_frame_end(void) {
     int cur = -1, best = -1, bound = -1, i;
     bool acquired;
     uint64_t sEndT[5];
-    int lastPipe = -1, lastUni = -1, lastSampler = -1, haveFu = 0, haveScissor = 0, haveDateSampler = 0, pipe, split; /* what the pass has set (the replay loop) */
+    int lastPipe = -1, lastUni = -1, lastSampler = -1, haveFu = 0, haveScissor = 0, haveDateSampler = 0, haveIndexBuffer = 0, pipe, split; /* what the pass has set (the replay loop) */
     SDL_GPUTexture *lastTex = NULL;
     struct { int32_t mode[4]; float misc[4]; float rect[4]; float orig[4]; float extra[4]; } lastFu;
     int lastScissor[4];
@@ -1755,6 +1755,7 @@ static void vk_frame_end(void) {
                 if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
                 cur = d->target;
                 bound = -1;
+                haveIndexBuffer = 0;
                 lastPipe = lastUni = lastSampler = -1;
                 lastTex = NULL;
                 haveFu = haveScissor = haveDateSampler = 0;
@@ -1807,6 +1808,7 @@ static void vk_frame_end(void) {
             if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
             cur = d->target;
             bound = -1;
+            haveIndexBuffer = 0;
             lastPipe = lastUni = lastSampler = -1; /* a new pass: everything is set again */
             lastTex = NULL;
             haveFu = haveScissor = haveDateSampler = 0;
@@ -1817,11 +1819,12 @@ static void vk_frame_end(void) {
             vb.offset = 0;
             BT3_API_CALL(6, SDL_BindGPUVertexBuffers(pass, 0, &vb, 1));
             stat[0]++;
-            if (d->vu) {
+            if (d->vu && !haveIndexBuffer) {
                 SDL_GPUBufferBinding ib;
                 ib.buffer = sVuIbuf;
                 ib.offset = 0;
                 BT3_API_CALL(6, SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT));
+                haveIndexBuffer = 1;
             }
             bound = d->vu != 0;
         }
