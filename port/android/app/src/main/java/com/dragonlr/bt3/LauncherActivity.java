@@ -62,7 +62,6 @@ public class LauncherActivity extends Activity {
             if (!(child instanceof TextView)) continue;
             Rect bounds = new Rect();
             child.getHitRect(bounds);
-            root.offsetDescendantRectToMyCoords(child, bounds);
             if (bounds.contains((int) x, (int) y)) {
                 target = (TextView) child;
                 break;
