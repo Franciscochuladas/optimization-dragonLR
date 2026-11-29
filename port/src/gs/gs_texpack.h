@@ -26,5 +26,8 @@ const char *TexPack_Path(int id);
 /* Replacement `id`'s pixels: 1 and *img (kept by the pack: valid until the next call), 0 while the file is still
    being read (in the background: ask again later), -1 if it cannot be read. */
 int TexPack_Get(int id, TexPackImage *img);
+/* As above, but pins the image until TexPack_Release; safe for asynchronous backend uploads. */
+int TexPack_GetPinned(int id, TexPackImage *img);
+void TexPack_Release(int id);
 
 #endif
