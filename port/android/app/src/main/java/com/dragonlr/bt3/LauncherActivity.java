@@ -600,6 +600,21 @@ public class LauncherActivity extends Activity {
         return languages;
     }
 
+    private void addAspectOptions(LinearLayout content) {
+        addSettingNote(content, "Relación de aspecto");
+        int current = engineSetting("aspect_milli", 1333);
+        int[] values = {1333, 1600, 1778, 2389, 3556};
+        String[] names = {"4:3 · Original", "16:10", "16:9 · Panorámica", "21:9 · Ultrapanorámica", "32:9 · Super ultrapanorámica"};
+        for (int i = 0; i < values.length; i++) {
+            final int aspect = values[i];
+            final String name = names[i];
+            addPanelAction(content, (current == aspect ? "✓  " : "") + name, true, () -> {
+                saveEngineSetting("aspect_milli", aspect);
+                showSettingsPanel(1);
+            });
+        }
+    }
+
     private void showSettingsPanel(int category) {
         if (menuScreen != 4 || category < 1 || category > 5 || currentMenuRoot == null) return;
         if (activeSidePanel != null) currentMenuRoot.removeView(activeSidePanel);
@@ -624,9 +639,9 @@ public class LauncherActivity extends Activity {
         panelRoot.addView(scroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        String title = category == 1 ? "RESOLUCIÓN" : category == 2 ? "SONIDO"
+        String title = category == 1 ? "PANTALLA" : category == 2 ? "SONIDO"
                 : category == 3 ? "CONTROLES" : category == 4 ? "RENDIMIENTO" : "IDIOMA";
-        String subtitle = category == 1 ? "Ajusta la resolución interna del juego."
+        String subtitle = category == 1 ? "Configura la imagen, el encuadre y la presentación del juego."
                 : category == 2 ? "Controla por separado cada grupo de sonido."
                 : category == 3 ? "Personaliza los controles táctiles de la pantalla."
                 : category == 4 ? "Ajustes para equilibrar fluidez y calidad visual."
@@ -636,8 +651,12 @@ public class LauncherActivity extends Activity {
         addSettingNote(content, subtitle);
 
         if (category == 1) {
-            addEngineSlider(content, "Escala interna", "scale", 1, 1, 4, "x");
-            addSettingNote(content, "1x usa la resolución original de PS2 y consume menos memoria gráfica. Los cambios se aplican al iniciar el juego.");
+            addEngineSlider(content, "Resolución interna", "scale", 1, 1, 8, "x");
+            addSettingNote(content, "1x = 512 × 448 (resolución original). Los niveles superiores aumentan la nitidez y el uso de memoria gráfica.");
+            addAspectOptions(content);
+            addEngineToggle(content, "Filtrado 2D suave", "smooth_2d", 1);
+            addEngineToggle(content, "Sincronización vertical (V-Sync)", "vsync", 0);
+            addSettingNote(content, "La relación de aspecto cambia el encuadre de los combates. Android mantiene el juego en pantalla completa e inmersiva.");
         } else if (category == 2) {
             addEngineSlider(content, "Música", "music", 100, 0, 100, "%");
             addEngineSlider(content, "Efectos", "effects", 100, 0, 100, "%");
@@ -651,9 +670,7 @@ public class LauncherActivity extends Activity {
             addSettingNote(content, "También puedes ocultar o mostrar los controles durante la partida con el botón superior central.");
         } else if (category == 4) {
             addEngineToggle(content, "Salto de fotogramas", "frame_skip", 1);
-            addEngineToggle(content, "Filtrado 2D suave", "smooth_2d", 1);
-            addEngineToggle(content, "Sincronización vertical", "vsync", 0);
-            addSettingNote(content, "El salto de fotogramas ayuda cuando la GPU no alcanza a presentar cada imagen. Desactivar el filtrado 2D puede reducir trabajo gráfico. Se aplican al iniciar el juego.");
+            addSettingNote(content, "Cuando el dispositivo no alcanza la velocidad objetivo, permite omitir imágenes para evitar que el juego ralentice tanto. No aumenta la potencia de la GPU.");
         } else {
             String current = readEngineSettings().get("menu_lang");
             if (current == null) current = "en";
@@ -683,7 +700,7 @@ public class LauncherActivity extends Activity {
 
     private void showSettingsMenu() {
         FrameLayout root = createMenuRoot(true);
-        addMenuOption(currentMenuColumn, "Resolución", true);
+        addMenuOption(currentMenuColumn, "Pantalla", true);
         addMenuOption(currentMenuColumn, "Sonido", true);
         addMenuOption(currentMenuColumn, "Controles", true);
         addMenuOption(currentMenuColumn, "Rendimiento", true);
@@ -938,7 +955,7 @@ public class LauncherActivity extends Activity {
                 && "Avanzado".contentEquals(option.getText())) {
             transitionToAdvancedMenu();
         } else if (menuScreen == 4) {
-            if ("Resolución".contentEquals(option.getText())) showSettingsPanel(1);
+            if ("Pantalla".contentEquals(option.getText())) showSettingsPanel(1);
             else if ("Sonido".contentEquals(option.getText())) showSettingsPanel(2);
             else if ("Controles".contentEquals(option.getText())) showSettingsPanel(3);
             else if ("Rendimiento".contentEquals(option.getText())) showSettingsPanel(4);
