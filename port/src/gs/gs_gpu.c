@@ -829,8 +829,6 @@ static int vk_init(void) {
     sVu6Vs = shader(SHADER_CODE(kVu6Vert), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     bi.size = MAX_VU_VERTS * 48;
     sVuVbuf = SDL_CreateGPUBuffer(sDev, &bi);
-    bi.size = MAX_VU_VERTS * 48;
-    sVuVbuf = SDL_CreateGPUBuffer(sDev, &bi);
     bi.usage = SDL_GPU_BUFFERUSAGE_INDEX;
     bi.size = MAX_VU_IDX * sizeof(uint32_t);
     sVuIbuf = SDL_CreateGPUBuffer(sDev, &bi);
