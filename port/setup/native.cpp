@@ -387,20 +387,27 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
     std::string data = root + "gamedata/" + (installName.empty() ? "" : installName + "/"), marker = data + ".installed";
     SDL_PathInfo info;
     step("Game data");
-    if (SDL_GetPathInfo(marker.c_str(), &info)) {
+    say("[diag] Checking installation marker path.");
+    bool markerExists = SDL_GetPathInfo(marker.c_str(), &info);
+    say(std::string("[diag] Marker check complete; exists=") + (markerExists ? "yes" : "no"));
+    if (markerExists) {
         say("@skip already unpacked");
         return;
     }
     say("[diag] Preparing the list of files to extract.");
     std::vector<const IsoFile *> take;
     Uint64 total = 0, done = 0;
+    say(std::string("[diag] ISO entries to scan: ") + std::to_string(iso.files.size()));
+    size_t scanned = 0;
     for (auto &f : iso.files) {
+        if ((scanned++ % 8) == 0) say(std::string("[diag] Scanning ISO directory entry ") + std::to_string(scanned));
         std::string u = upper(f.path);
         if (u == "SLUS_216.78" || u.rfind("BIN/", 0) == 0 || u.rfind("DATA/", 0) == 0) {
             take.push_back(&f);
             total += f.size;
         }
     }
+    say(std::string("[diag] Extraction selection complete: ") + std::to_string(take.size()) + " files; total bytes=" + std::to_string(total));
 #ifdef BT3_ANDROID
     say("[diag] Checking free storage and AFS tables.");
     check_android_space(root, data, iso, take);
