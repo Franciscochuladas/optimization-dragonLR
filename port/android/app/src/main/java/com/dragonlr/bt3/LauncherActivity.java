@@ -730,6 +730,8 @@ public class LauncherActivity extends Activity {
             addEngineToggle(content, "Sincronización vertical (V-Sync)", "vsync", 0);
             addSettingNote(content, "Android mantiene el juego en pantalla completa e inmersiva.");
         } else if (category == 2) {
+            addEngineSlider(content, "Reducción de efectos", "fx_reduction", 100, 0, 100, "%");
+            addSettingNote(content, "100% conserva los efectos originales. Los niveles inferiores reducen gradualmente los filtros gráficos configurables; 0% desactiva estos filtros. El ajuste se guarda y se aplica al iniciar el juego.");
             addEngineBitToggle(content, "Contorno", 1);
             addEngineBitToggle(content, "Tinte translúcido", 2);
             addEngineBitToggle(content, "Tinte de profundidad", 4);
@@ -740,7 +742,7 @@ public class LauncherActivity extends Activity {
             addEngineSlider(content, "Intensidad del resplandor", "glow", 60, 0, 200, "%");
             addEngineSlider(content, "Intensidad del brillo", "glare", 60, 0, 200, "%");
             addEngineToggle(content, "Desenfoque de escenario nítido", "sharp_blur", 1);
-            addSettingNote(content, "Estas opciones corresponden al apartado Effects del menú interno. Los cambios se guardan en la configuración compartida del motor.");
+            addSettingNote(content, "Las opciones avanzadas siguen disponibles debajo. La reducción general de partículas y efectos de combate aún requiere integración en los sistemas de emisión nativos.");
         } else if (category == 3) {
             addEngineSlider(content, "Música", "music", 100, 0, 200, "%");
             addEngineSlider(content, "Efectos", "effects", 100, 0, 200, "%");
