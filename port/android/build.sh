@@ -14,16 +14,19 @@ SDL_SRC=$ROOT/port/build/android/SDL3-$SDL_VERSION
 SDL_OUT=$ROOT/port/build/android/sdl3
 APP=$ROOT/port/android/app
 LIBS=$APP/src/main/jniLibs/arm64-v8a
-SDL_GPU_MARKER=$SDL_OUT/.bt3-vulkan-gpu-enabled
+SDL_PATCH=$ROOT/port/android/patches/sdl-$SDL_VERSION-bt3-vulkan.patch
+# (named after the patch's contents: a changed patch builds SDL again)
+SDL_GPU_MARKER=$SDL_OUT/.bt3-vulkan-gpu-$(sha256sum "$SDL_PATCH" | cut -c1-16)
 mkdir -p port/build/android "$LIBS" "$APP/src/main/assets"
 
 echo "== SDL $SDL_VERSION"
 if [ ! -f "$SDL_OUT/lib/libSDL3.so" ] || [ ! -f "$SDL_GPU_MARKER" ]; then
-    # Reconfigure SDL when upgrading from an APK whose SDL build had no SDL_GPU/Vulkan backend.
-    rm -rf port/build/android/sdl-build "$SDL_OUT"
+    # Reconfigure SDL when upgrading from an APK whose SDL build had no SDL_GPU/Vulkan backend, or another patch.
+    rm -rf port/build/android/sdl-build "$SDL_OUT" "$SDL_SRC"
     curl -fsSL -o port/build/android/sdl.tar.gz \
         "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz"
     tar -xzf port/build/android/sdl.tar.gz -C port/build/android
+    patch -p1 --forward --fuzz=0 -d "$SDL_SRC" -i "$SDL_PATCH"
     cmake -S "$SDL_SRC" -B port/build/android/sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a \
         -DANDROID_PLATFORM=android-29 -DCMAKE_INSTALL_PREFIX="$SDL_OUT" -DCMAKE_INSTALL_LIBDIR=lib \

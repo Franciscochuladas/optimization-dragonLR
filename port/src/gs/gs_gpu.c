@@ -1045,7 +1045,22 @@ static int aux_region(uint32_t k, int *rx, int *ry, int *rw, int *rh) {
    SCALE) of each draw where its byte is read later, empty when nowhere. BT3_AUX_ALL=1: every draw writes it. */
 static int16_t sAuxNeed[MAX_DRAWS][4];
 static uint8_t sAuxBegan[MAX_TARGETS]; /* the previous frame of the buffer began with the clear */
-static int aux_plan_on(void) { static int on = -1; if (on < 0) { on = getenv("BT3_AUX_ALL") == NULL; } return on; }
+/* Android: off unless the setting "gpu_aux_plan" asks for it. Phone GPUs are tile-based: the byte is written in the
+   tile's own memory, so leaving it out saves next to no bandwidth, while the plan costs extra pipeline changes and
+   draws up to five calls for one (the split), most of them during big effects. Without it every draw writes the byte,
+   as the GS does (what BT3_AUX_ALL=1 does elsewhere). */
+static int aux_plan_on(void) {
+    static int on = -1;
+    if (on < 0) {
+#ifdef BT3_ANDROID
+        extern int Port_Setting(const char *name, int def);
+        on = getenv("BT3_AUX_ALL") == NULL && Port_Setting("gpu_aux_plan", 0) != 0;
+#else
+        on = getenv("BT3_AUX_ALL") == NULL;
+#endif
+    }
+    return on;
+}
 static void aux_plan(void) {
     int W = GS_W * SCALE, H = GS_H * SCALE, u[MAX_TARGETS][4], first[MAX_TARGETS], t;
     float z;
@@ -1122,6 +1137,36 @@ static int pipe_no_aux(int p) {
     return sPipes[p].noAux - 1;
 }
 
+/* Render area (Android, with the patched SDL: port/android/patches). A target is 1024 x 1024 GS pixels, the picture
+   512 x 448 of it; a tile-based GPU loads and stores every tile of a pass's render area, and a fight frame has dozens of
+   passes (each copy of the alpha bytes ends one). The passes that load what is there are limited to the corner that
+   holds every scissor of the target's draws in this frame (rounded up to 64 pixels, more than any tile): the rest is
+   not drawn to, so leaving it where it is gives the same picture. Passes that clear keep the whole texture.
+   The setting "gpu_render_area" = 0 turns it off. */
+static int render_area_on(void) {
+    static int on = -1;
+    if (on < 0) {
+#ifdef BT3_ANDROID
+        extern int Port_Setting(const char *name, int def);
+        on = Port_Setting("gpu_render_area", 1) != 0;
+#else
+        on = 0;
+#endif
+    }
+    return on;
+}
+static void render_areas(int w[MAX_TARGETS], int h[MAX_TARGETS]) {
+    uint32_t i;
+    int t;
+    for (t = 0; t < MAX_TARGETS; t++) { w[t] = h[t] = 0; }
+    for (i = 0; i < gsDrawCount; i++) {
+        const GsDraw *d = &gsDraws[i];
+        if (d->native) { continue; } /* (copies, and effects in passes of their own) */
+        if (d->scissor[0] + d->scissor[2] > w[d->target]) { w[d->target] = d->scissor[0] + d->scissor[2]; }
+        if (d->scissor[1] + d->scissor[3] > h[d->target]) { h[d->target] = d->scissor[1] + d->scissor[3]; }
+    }
+}
+
 static void vk_frame_end(void) {
     fx_frame();
     SDL_GPUCommandBuffer *cmd;
@@ -1139,8 +1184,9 @@ static void vk_frame_end(void) {
     int lastScissor[4];
     float lastBlend = -1.0f;
     uint32_t n;
-    unsigned stat[9] = {0}; /* per-frame Vulkan command/state changes */
-    static uint64_t statSum[9];
+    unsigned stat[10] = {0}; /* per-frame Vulkan command/state changes */
+    static uint64_t statSum[10];
+    int areaW[MAX_TARGETS], areaH[MAX_TARGETS];
     static unsigned statFrames;
 
     GsGpu_TitlePoll();
@@ -1375,6 +1421,9 @@ static void vk_frame_end(void) {
     lastPipe = lastUni = lastSampler = -1;
     if (aux_plan_on()) {
         aux_plan();
+    }
+    if (render_area_on()) {
+        render_areas(areaW, areaH);
     }
     for (n = 0; n < gsDrawCount; n++) {
         const GsDraw *d = &gsDraws[n];
@@ -1658,6 +1707,7 @@ static void vk_frame_end(void) {
                 dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
                 gsTargets[d->target].cleared = 1;
                 pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+                stat[9]++;
                 if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
                 cur = d->target;
                 bound = -1;
@@ -1699,7 +1749,17 @@ static void vk_frame_end(void) {
             dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
             gsTargets[d->target].cleared = 1;
             cts[0] = ct;
-            pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+            {
+                int limit = render_area_on() && ct.load_op == SDL_GPU_LOADOP_LOAD && areaW[d->target] > 0 && areaH[d->target] > 0;
+                if (limit) {
+                    char area[32];
+                    snprintf(area, sizeof(area), "%dx%d", (areaW[d->target] + 63) & ~63, (areaH[d->target] + 63) & ~63);
+                    SDL_SetHint("BT3_VULKAN_RENDER_AREA", area);
+                }
+                pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+                if (limit) { SDL_ResetHint("BT3_VULKAN_RENDER_AREA"); }
+                stat[9]++;
+            }
             if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
             cur = d->target;
             bound = -1;
@@ -1968,10 +2028,19 @@ static void vk_frame_end(void) {
                     0;
 #endif
         }
-        if (limit > 0 && !gDrawLogged && gDrawStartNs != 0 && (!GS_VERBOSE_ENABLED || gGsFrame % 30 == 0)) {
+        if (limit > 0 && !gDrawLogged && gDrawStartNs != 0) {
             uint64_t now = gpu_now(), total = now - gDrawStartNs;
+            int sample = !GS_VERBOSE_ENABLED || gGsFrame % 30 == 0, report = sample && total >= (uint64_t)limit * 1000000ull;
+#ifdef BT3_ANDROID
+            /* a stutter between two samples: 80 ms or more, at most one line a second */
+            static uint64_t lastHitch;
+            if (!sample && total >= 80000000ull && now - lastHitch >= 1000000000ull) {
+                lastHitch = now;
+                report = 1;
+            }
+#endif
             gDrawLogged = 1;
-            if (total >= (uint64_t)limit * 1000000ull) {
+            if (report) {
                 uint64_t walk = sEndT[0] > gDrawStartNs ? sEndT[0] - gDrawStartNs : 0;
                 fprintf(stderr, "draw: frame %u: %.1f ms: the list %.1f (of it vertex programs %.1f, pictures into GS memory %.1f, texture lookups %.1f, %u new textures decoded %.1f, pipelines made %.1f), "
                                 "uploads %.1f, issuing the draws %.1f, waiting for the screen's buffer %.1f, showing %.1f, handing over %.1f; "
@@ -2009,15 +2078,15 @@ static void vk_frame_end(void) {
     }
     {   /* Average state-change counts over 30 frames; cheap counters, no per-draw logging. */
         int k;
-        for (k = 0; k < 9; k++) { statSum[k] += stat[k]; }
+        for (k = 0; k < 10; k++) { statSum[k] += stat[k]; }
         if (++statFrames == 30) {
             if (GS_VERBOSE_ENABLED) {
-                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu, date-sampler %llu\n",
+                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu, date-sampler %llu, passes %llu\n",
                         (unsigned long long)statSum[0] / 30, (unsigned long long)statSum[1] / 30,
                         (unsigned long long)statSum[2] / 30, (unsigned long long)statSum[3] / 30,
                         (unsigned long long)statSum[4] / 30, (unsigned long long)statSum[5] / 30,
                         (unsigned long long)statSum[6] / 30, (unsigned long long)statSum[7] / 30,
-                        (unsigned long long)statSum[8] / 30);
+                        (unsigned long long)statSum[8] / 30, (unsigned long long)statSum[9] / 30);
             }
             memset(statSum, 0, sizeof(statSum));
             statFrames = 0;
