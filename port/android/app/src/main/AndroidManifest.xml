@@ -13,15 +13,20 @@
         android:allowBackup="false"
         android:appCategory="game"
         android:isGame="true"
-        android:label="Tenkaichi 3"
+        android:label="DragonLR"
         android:hasFragileUserData="true"
         android:theme="@style/GameTheme">
         <activity
             android:name=".GameActivity"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleInstance"
             android:preferMinimalPostProcessing="true"
+            android:screenOrientation="sensorLandscape" />
+        <activity
+            android:name=".LauncherActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+            android:exported="true"
             android:screenOrientation="sensorLandscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
