@@ -405,6 +405,8 @@ static int font_dir_by_program(char *out, size_t size) {
     char *slash;
 #ifdef _WIN32
     long n = (long)GetModuleFileNameA(NULL, exe, sizeof(exe) - 1);
+#elif defined(BT3_ANDROID)
+    long n = (long)snprintf(exe, sizeof(exe), "%s", getenv("BT3_PROGRAM") != NULL ? getenv("BT3_PROGRAM") : "bt3");
 #elif defined(__APPLE__)
     uint32_t cap = sizeof(exe) - 1;
     long n = _NSGetExecutablePath(exe, &cap) == 0 ? (long)strlen(exe) : -1;

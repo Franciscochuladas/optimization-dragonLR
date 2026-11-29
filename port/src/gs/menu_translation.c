@@ -609,6 +609,8 @@ static int tr_bundled_dir(char *out, size_t size) {
     }
 #ifdef _WIN32
     n = (long)GetModuleFileNameA(NULL, exe, sizeof(exe) - 1);
+#elif defined(BT3_ANDROID) /* (files "next to the program" are in the app's folder) */
+    n = (long)snprintf(exe, sizeof(exe), "%s", getenv("BT3_PROGRAM") != NULL ? getenv("BT3_PROGRAM") : "bt3");
 #elif defined(__APPLE__)
     { uint32_t cap = sizeof(exe) - 1; n = _NSGetExecutablePath(exe, &cap) == 0 ? (long)strlen(exe) : -1; }
 #else

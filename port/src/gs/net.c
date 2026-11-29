@@ -3053,6 +3053,8 @@ static void relaunch(int role, const char *join, int port) {
     if (CreateProcessA(exe, NULL, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
         ExitProcess(0);
     }
+#elif defined(BT3_ANDROID) /* (an app cannot start itself again: it closes, and the player opens it) */
+    _exit(0);
 #elif defined(__APPLE__)
     {
         extern int _NSGetExecutablePath(char *buf, uint32_t *size); /* <mach-o/dyld.h> */
@@ -3093,6 +3095,8 @@ void Port_Restart(const char *language) {
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
     if (CreateProcessA(exe, NULL, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) ExitProcess(0);
+#elif defined(BT3_ANDROID) /* (an app cannot start itself again: it closes, and the player opens it) */
+    _exit(0);
 #elif defined(__APPLE__)
     char exe[1024];
     uint32_t cap = sizeof(exe) - 1;

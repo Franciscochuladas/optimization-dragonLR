@@ -509,7 +509,11 @@ void step_eu(const std::string &root, const std::string &path) {
 void work(std::string root, std::string path, std::string eu) {
     try {
         sStep = 0;
+#ifdef BT3_ANDROID
+        sSteps = (path.empty() ? 0 : 2) + (eu.empty() ? 0 : 1); /* (no self-test: the game cannot be run beside the app) */
+#else
         sSteps = (path.empty() ? 0 : 3) + (eu.empty() ? 0 : 1);
+#endif
         if (!path.empty()) {
             Iso iso;
             step_disc(iso, path);
@@ -521,9 +525,11 @@ void work(std::string root, std::string path, std::string eu) {
             step_eu(root, eu);
             check_cancel();
         }
+#ifndef BT3_ANDROID
         if (!path.empty()) {
             step_test(root);
         }
+#endif
         say("@done " + root + kGame);
     } catch (const Stop &s) {
         std::string why = s.why;

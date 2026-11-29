@@ -1,0 +1,274 @@
+// The Android app's native part (libmain.so).
+//   1. The first time: asks for the player's own disc image and unpacks the game's data from it (port/setup/native.cpp)
+//      into Android/data/com.dragonlr.bt3/files/gamedata.
+//   2. Reserves the game's 4 GB window, loads the game (libbt3.so) 0x20000000 into it and runs it
+//      (port/src/plat_mem.c, "Android").
+//   3. Feeds the on-screen buttons (GameActivity.java) to the game as a controller.
+// The game's messages go to bt3.log in the same folder.
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include <android/dlext.h>
+#include <dlfcn.h>
+#include <jni.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "native.h"
+
+namespace {
+
+std::atomic<bool> sGameRunning(false);
+
+// ------------------------------------------------------------------------------------------------ the first start
+std::mutex sPickLock;
+std::string sPicked;
+bool sPickDone = false;
+
+void SDLCALL picked(void *, const char *const *list, int) {
+    std::lock_guard<std::mutex> lock(sPickLock);
+    sPicked = list != NULL && list[0] != NULL ? list[0] : "";
+    sPickDone = true;
+}
+
+void draw(SDL_Renderer *r, const std::vector<std::string> &lines) {
+    int w = 0, h = 0;
+    SDL_GetRenderOutputSize(r, &w, &h);
+    float scale = h / 240.0f < 1.0f ? 1.0f : h / 240.0f;
+    SDL_SetRenderScale(r, scale, scale);
+    SDL_SetRenderDrawColor(r, 12, 16, 32, 255);
+    SDL_RenderClear(r);
+    SDL_SetRenderDrawColor(r, 255, 255, 255, 255);
+    float y = 24;
+    for (const std::string &l : lines) {
+        // (the built-in font is 8 x 8: long lines are cut to the screen's width)
+        size_t per = (size_t)((w / scale - 24) / 8);
+        for (size_t at = 0; at == 0 || at < l.size(); at += per ? per : 1) {
+            SDL_RenderDebugText(r, 12, y, l.substr(at, per).c_str());
+            y += 14;
+        }
+    }
+    SDL_RenderPresent(r);
+}
+
+// true: the data is there; false: the player left.
+bool install(const std::string &root) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        fprintf(stderr, "bt3: SDL: %s\n", SDL_GetError());
+        return false;
+    }
+    SDL_Window *window = NULL;
+    SDL_Renderer *renderer = NULL;
+    if (!SDL_CreateWindowAndRenderer("Tenkaichi 3", 1280, 720, SDL_WINDOW_FULLSCREEN, &window, &renderer)) {
+        fprintf(stderr, "bt3: window: %s\n", SDL_GetError());
+        return false;
+    }
+    std::string status, error;
+    bool picking = false, working = false, done = false, quit = false;
+    while (!done && !quit) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_AC_BACK)) {
+                quit = true;
+            } else if ((e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) && !picking && !working) {
+                {
+                    std::lock_guard<std::mutex> lock(sPickLock);
+                    sPickDone = false;
+                }
+                picking = true;
+                error.clear();
+                SDL_ShowOpenFileDialog(picked, NULL, window, NULL, 0, NULL, false);
+            }
+        }
+        if (picking) {
+            std::lock_guard<std::mutex> lock(sPickLock);
+            if (sPickDone) {
+                picking = false;
+                if (!sPicked.empty()) {
+                    working = true;
+                    status = "Abriendo la ISO...";
+                    SDL_DisableScreenSaver();
+                    Native_Start(root, sPicked, "");
+                }
+            }
+        }
+        std::string line;
+        while (Native_Poll(line)) {
+            fprintf(stderr, "bt3: setup: %s\n", line.c_str());
+            if (line.rfind("@done", 0) == 0) {
+                done = true;
+            } else if (line.rfind("@stopped ", 0) == 0) {
+                error = line.substr(9);
+                working = false;
+            } else if (line.rfind("@note ", 0) == 0) {
+                status = "Copiando: " + line.substr(6);
+            } else if (line.rfind("@step ", 0) == 0) {
+                status = line.substr(6);
+            }
+        }
+        std::vector<std::string> lines = {"Dragon Ball Z Budokai Tenkaichi 3", "Port para Android (en pruebas)", ""};
+        if (working) {
+            lines.insert(lines.end(), {"Preparando los datos del juego.", "No cierres la app ni apagues la pantalla.", "", status});
+        } else {
+            lines.insert(lines.end(), {"Toca la pantalla y elige tu ISO:", "version USA (SLUS-21678), sin modificar, formato .iso", "",
+                                       "Necesitas varios GB libres."});
+            if (!error.empty()) {
+                // the installer writes line breaks as the two characters \n
+                lines.push_back("");
+                for (size_t a = 0; a <= error.size();) {
+                    size_t b = error.find("\\n", a);
+                    lines.push_back(error.substr(a, b == std::string::npos ? b : b - a));
+                    if (b == std::string::npos) {
+                        break;
+                    }
+                    a = b + 2;
+                }
+            }
+        }
+        draw(renderer, lines);
+        SDL_Delay(30);
+    }
+    Native_Join();
+    SDL_EnableScreenSaver();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return done;
+}
+
+// ------------------------------------------------------------------------------------------------------- the game
+int fail(const char *text) {
+    fprintf(stderr, "bt3: %s\n", text);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Tenkaichi 3", text, NULL);
+    return 1;
+}
+
+void *load_game(std::string &why) {
+    const uint64_t kSize = 1ull << 32, kGameAt = 0x20000000ull, kGameMax = 0x40000000ull;
+    for (uint64_t w = 0x2000000000ull; w < 0x7000000000ull; w += kSize) {
+        void *p = mmap((void *)w, kSize, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (p != (void *)w) {
+            if (p != MAP_FAILED) {
+                munmap(p, kSize);
+            }
+            continue;
+        }
+        fprintf(stderr, "bt3: window at %p\n", p);
+        android_dlextinfo info = {};
+        info.flags = ANDROID_DLEXT_RESERVED_ADDRESS;
+        info.reserved_addr = (void *)(w + kGameAt);
+        info.reserved_size = (size_t)kGameMax;
+        void *h = android_dlopen_ext("libbt3.so", RTLD_NOW, &info);
+        if (h == NULL) {
+            const char *e = dlerror();
+            why = std::string("No se pudo cargar el juego: ") + (e != NULL ? e : "?");
+        }
+        return h;
+    }
+    why = "No hay un espacio de memoria libre de 4 GB para el juego.";
+    return NULL;
+}
+
+bool copy_asset(const char *name, const std::string &to) {
+    size_t n = 0;
+    void *p = SDL_LoadFile(name, &n); // (a plain name: found in the app's assets)
+    bool ok = p != NULL && SDL_SaveFile(to.c_str(), p, n);
+    SDL_free(p);
+    return ok;
+}
+
+// ---------------------------------------------------------------------------------------------- on-screen buttons
+std::mutex sPadLock;
+SDL_Joystick *sPad = NULL;
+
+SDL_Joystick *touch_pad(void) {
+    if (sPad == NULL && sGameRunning && SDL_WasInit(SDL_INIT_GAMEPAD)) {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Touch controls";
+        SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+        sPad = id != 0 ? SDL_OpenJoystick(id) : NULL;
+        if (sPad != NULL) { // triggers at rest
+            SDL_SetJoystickVirtualAxis(sPad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+            SDL_SetJoystickVirtualAxis(sPad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
+        } else {
+            fprintf(stderr, "bt3: no touch controller: %s\n", SDL_GetError());
+        }
+    }
+    return sPad;
+}
+
+} // namespace
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_dragonlr_bt3_GameActivity_nativeRunning(JNIEnv *, jclass) {
+    return sGameRunning ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_dragonlr_bt3_GameActivity_nativeButton(JNIEnv *, jclass, jint button, jboolean down) {
+    std::lock_guard<std::mutex> lock(sPadLock);
+    if (SDL_Joystick *pad = touch_pad()) {
+        SDL_SetJoystickVirtualButton(pad, button, down == JNI_TRUE);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_dragonlr_bt3_GameActivity_nativeAxis(JNIEnv *, jclass, jint axis, jint value) {
+    std::lock_guard<std::mutex> lock(sPadLock);
+    if (SDL_Joystick *pad = touch_pad()) {
+        SDL_SetJoystickVirtualAxis(pad, axis, (Sint16)value);
+    }
+}
+
+int main(int, char **) {
+    const char *external = SDL_GetAndroidExternalStoragePath();
+    if (external == NULL) {
+        return fail("No se puede usar el almacenamiento de la app.");
+    }
+    const std::string root = std::string(external) + "/";
+    if (chdir(root.c_str()) != 0) {
+        return fail("No se puede abrir la carpeta de la app.");
+    }
+    if (freopen((root + "bt3.log").c_str(), "w", stderr) != NULL) {
+        setvbuf(stderr, NULL, _IONBF, 0);
+        dup2(fileno(stderr), STDOUT_FILENO);
+        setvbuf(stdout, NULL, _IOLBF, 0);
+    }
+    fprintf(stderr, "bt3: Android, data in %s\n", root.c_str());
+    if (!copy_asset("bt3.dat", root + "bt3.dat") || !copy_asset("bt3.mem", root + "bt3.mem")) {
+        return fail("Faltan archivos dentro de la app (bt3.dat / bt3.mem).");
+    }
+    if (!Native_Installed(root) && !install(root)) {
+        return 0;
+    }
+    setenv("HOME", root.c_str(), 1);
+    setenv("TMPDIR", root.c_str(), 1);
+    setenv("BT3_PROGRAM", (root + "bt3").c_str(), 1);
+    setenv("BT3_GS", "gpu", 1);
+
+    std::string why;
+    void *game = load_game(why);
+    if (game == NULL) {
+        return fail(why.c_str());
+    }
+    int (*run)(int, char **) = (int (*)(int, char **))dlsym(game, "Port_AndroidMain");
+    if (run == NULL) {
+        return fail("La biblioteca del juego no tiene su punto de entrada.");
+    }
+    static char name[] = "bt3";
+    static char *argv[] = {name, NULL};
+    sGameRunning = true;
+    int result = run(1, argv);
+    sGameRunning = false;
+    fprintf(stderr, "bt3: the game ended (%d)\n", result);
+    _exit(result); // the library cannot be started a second time in the same process
+}

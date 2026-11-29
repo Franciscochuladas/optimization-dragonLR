@@ -1,0 +1,74 @@
+# Builds the Android APK from the repository alone (no disc image, no game data) and puts it, as a pre-release,
+# in the private repository: PRIVATE_REPO_TOKEN must be able to write its contents. The signing key lives there too
+# (bt3/signing.keystore, bt3/signing.password), so that each APK installs over the one before.
+name: Android APK (BT3)
+on:
+  workflow_dispatch:
+  push:
+    branches: [bt3-android]
+
+permissions:
+  contents: read
+
+env:
+  PRIVATE_REPO: SCPMisakiStar/DragonLR-private
+
+jobs:
+  apk:
+    if: github.repository == 'SCPMisakiStar/DragonLR'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The destination must be private
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: test "$(gh api "repos/$PRIVATE_REPO" --jq .private)" = "true"
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q llvm-20 llvm-20-dev clang-20 lld-20 glslang-tools ninja-build
+          python3 -m pip install --break-system-packages libclang
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Android NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Native libraries
+        run: bash port/android/build.sh
+
+      - name: Signing key
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PRIVATE_REPO }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          path: private
+          persist-credentials: false
+
+      - name: APK
+        run: |
+          export BT3_KEYSTORE="$GITHUB_WORKSPACE/private/bt3/signing.keystore"
+          export BT3_KEYSTORE_PASSWORD="$(cat private/bt3/signing.password)"
+          gradle -p port/android assembleRelease --no-daemon
+
+      - name: Publish to the private repository
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          cp port/android/app/build/outputs/apk/release/app-release.apk "Tenkaichi3-android-$GITHUB_RUN_NUMBER.apk"
+          unzip -l "Tenkaichi3-android-$GITHUB_RUN_NUMBER.apk" | grep -E "lib/arm64-v8a/lib(main|bt3|SDL3)\.so|assets/bt3\.(dat|mem)"
+          gh release create "bt3-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" "Tenkaichi3-android-$GITHUB_RUN_NUMBER.apk" \
+            --repo "$PRIVATE_REPO" --prerelease --title "Tenkaichi 3 Android $GITHUB_RUN_NUMBER" \
+            --notes "Built from $GITHUB_SHA (branch bt3-android). Not tested on a device."

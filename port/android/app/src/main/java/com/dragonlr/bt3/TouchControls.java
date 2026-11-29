@@ -1,0 +1,204 @@
+package com.dragonlr.bt3;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.view.MotionEvent;
+import android.view.View;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * A PS2 controller on the screen. Shown once the game runs; the small button at the top hides and shows it.
+ * Button and axis numbers are SDL's gamepad numbers.
+ */
+final class TouchControls extends View {
+    private static final int AXIS_L2 = 4, AXIS_R2 = 5, TOGGLE = -100;
+
+    private static final class Control {
+        final String label;
+        final int button;   // SDL button, or -1
+        final int axis;     // a stick's X axis, or a trigger's axis, or -1
+        final boolean stick;
+        float x, y, r;
+        boolean down;
+        int pointer = -1;   // sticks: the finger that holds it
+        float kx, ky;       // sticks: -1..1
+
+        Control(String label, int button, int axis, boolean stick) {
+            this.label = label;
+            this.button = button;
+            this.axis = axis;
+            this.stick = stick;
+        }
+    }
+
+    private final List<Control> controls = new ArrayList<>();
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private boolean running, hidden;
+
+    private final Control cross = button("X", 0), circle = button("O", 1), square = button("[]", 2), triangle = button("/\\", 3);
+    private final Control select = button("SEL", 4), start = button("START", 6), l3 = button("L3", 7), r3 = button("R3", 8);
+    private final Control l1 = button("L1", 9), r1 = button("R1", 10);
+    private final Control up = button("^", 11), down = button("v", 12), left = button("<", 13), right = button(">", 14);
+    private final Control l2 = add(new Control("L2", -1, AXIS_L2, false)), r2 = add(new Control("R2", -1, AXIS_R2, false));
+    private final Control leftStick = add(new Control("", -1, 0, true)), rightStick = add(new Control("", -1, 2, true));
+    private final Control toggle = add(new Control("=", TOGGLE, -1, false));
+
+    TouchControls(Context context) {
+        super(context);
+        poll();
+    }
+
+    private Control add(Control c) {
+        controls.add(c);
+        return c;
+    }
+
+    private Control button(String label, int number) {
+        return add(new Control(label, number, -1, false));
+    }
+
+    private void poll() {
+        boolean now = GameActivity.nativeRunning();
+        if (now != running) {
+            running = now;
+            invalidate();
+        }
+        postDelayed(this::poll, 500);
+    }
+
+    private static void place(Control c, float x, float y, float r) {
+        c.x = x;
+        c.y = y;
+        c.r = r;
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        float u = h;
+        place(l2, 0.12f * u, 0.09f * u, 0.07f * u);
+        place(l1, 0.30f * u, 0.09f * u, 0.07f * u);
+        place(r2, w - 0.12f * u, 0.09f * u, 0.07f * u);
+        place(r1, w - 0.30f * u, 0.09f * u, 0.07f * u);
+        float dx = 0.22f * u, dy = 0.34f * u, d = 0.095f * u;
+        place(up, dx, dy - d, 0.055f * u);
+        place(down, dx, dy + d, 0.055f * u);
+        place(left, dx - d, dy, 0.055f * u);
+        place(right, dx + d, dy, 0.055f * u);
+        place(leftStick, 0.36f * u, 0.74f * u, 0.17f * u);
+        float fx = w - 0.27f * u, fy = 0.50f * u, f = 0.13f * u;
+        place(triangle, fx, fy - f, 0.075f * u);
+        place(cross, fx, fy + f, 0.075f * u);
+        place(square, fx - f, fy, 0.075f * u);
+        place(circle, fx + f, fy, 0.075f * u);
+        place(rightStick, w - 0.56f * u, 0.80f * u, 0.12f * u);
+        place(l3, 0.10f * u, 0.90f * u, 0.055f * u);
+        place(r3, w - 0.10f * u, 0.90f * u, 0.055f * u);
+        place(select, w / 2f - 0.14f * u, 0.92f * u, 0.055f * u);
+        place(start, w / 2f + 0.14f * u, 0.92f * u, 0.055f * u);
+        place(toggle, w / 2f, 0.05f * u, 0.04f * u);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        if (!running) {
+            return;
+        }
+        for (Control c : controls) {
+            if (hidden && c != toggle) {
+                continue;
+            }
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(c.down ? 0x80FFFFFF : 0x30FFFFFF);
+            canvas.drawCircle(c.x, c.y, c.r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(3);
+            paint.setColor(0x90FFFFFF);
+            canvas.drawCircle(c.x, c.y, c.r, paint);
+            paint.setStyle(Paint.Style.FILL);
+            if (c.stick) {
+                canvas.drawCircle(c.x + c.kx * c.r * 0.6f, c.y + c.ky * c.r * 0.6f, c.r * 0.4f, paint);
+            } else {
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(c.r * (c.label.length() > 3 ? 0.6f : 0.85f));
+                canvas.drawText(c.label, c.x, c.y - (paint.ascent() + paint.descent()) / 2, paint);
+            }
+        }
+    }
+
+    private static boolean inside(Control c, float x, float y, float slack) {
+        float dx = x - c.x, dy = y - c.y, r = c.r * slack;
+        return dx * dx + dy * dy <= r * r;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (!running) {
+            return false; // the touch goes to SDL (the first start's screen)
+        }
+        int action = e.getActionMasked(), index = e.getActionIndex();
+        boolean lifted = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP;
+        boolean cancel = action == MotionEvent.ACTION_CANCEL;
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            float x = e.getX(index), y = e.getY(index);
+            if (inside(toggle, x, y, 1.5f)) {
+                hidden = !hidden;
+            } else if (!hidden) {
+                for (Control c : controls) {
+                    if (c.stick && c.pointer < 0 && inside(c, x, y, 1.25f)) {
+                        c.pointer = e.getPointerId(index);
+                        break;
+                    }
+                }
+            }
+        }
+        for (Control c : controls) {
+            if (c == toggle) {
+                continue;
+            }
+            if (c.stick) {
+                float kx = 0, ky = 0;
+                int at = c.pointer < 0 ? -1 : e.findPointerIndex(c.pointer);
+                if (at < 0 || cancel || hidden || (lifted && at == index)) {
+                    c.pointer = -1;
+                } else {
+                    kx = (e.getX(at) - c.x) / (c.r * 0.8f);
+                    ky = (e.getY(at) - c.y) / (c.r * 0.8f);
+                    float len = (float) Math.hypot(kx, ky);
+                    if (len > 1) {
+                        kx /= len;
+                        ky /= len;
+                    }
+                }
+                if (kx != c.kx || ky != c.ky) {
+                    c.kx = kx;
+                    c.ky = ky;
+                    GameActivity.nativeAxis(c.axis, Math.round(kx * 32767));
+                    GameActivity.nativeAxis(c.axis + 1, Math.round(ky * 32767));
+                }
+                c.down = c.pointer >= 0;
+                continue;
+            }
+            boolean pressed = false;
+            for (int i = 0; i < e.getPointerCount() && !cancel && !hidden; i++) {
+                int id = e.getPointerId(i);
+                if ((lifted && i == index) || id == leftStick.pointer || id == rightStick.pointer) {
+                    continue;
+                }
+                pressed |= inside(c, e.getX(i), e.getY(i), 1.2f);
+            }
+            if (pressed != c.down) {
+                c.down = pressed;
+                if (c.button >= 0) {
+                    GameActivity.nativeButton(c.button, pressed);
+                } else {
+                    GameActivity.nativeAxis(c.axis, pressed ? 32767 : -32768);
+                }
+            }
+        }
+        invalidate();
+        return true;
+    }
+}
