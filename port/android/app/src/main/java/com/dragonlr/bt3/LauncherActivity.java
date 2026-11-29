@@ -116,17 +116,25 @@ public class LauncherActivity extends Activity {
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(Color.BLACK);
 
+        ScrollView menuScroll = new ScrollView(this);
+        menuScroll.setFillViewport(false);
+        menuScroll.setClipToPadding(false);
+        menuScroll.setVerticalScrollBarEnabled(false);
+        menuScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        menuScroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        FrameLayout.LayoutParams scrollParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.START | Gravity.TOP);
+        frame.addView(menuScroll, scrollParams);
+
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setGravity(Gravity.TOP);
-        column.setPadding(dp(38), dp(96), dp(20), 0);
-        FrameLayout.LayoutParams columnParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                Gravity.START | Gravity.CENTER_VERTICAL);
-        frame.addView(column, columnParams);
+        column.setPadding(dp(38), dp(96), dp(20), dp(28));
+        menuScroll.addView(column, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         currentMenuColumn = column;
-        attachMenuInput(column);
 
         if (showBack) {
             TextView back = new TextView(this);
@@ -164,6 +172,25 @@ public class LauncherActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         if (column.getChildCount() > 0) params.topMargin = dp(1);
         column.addView(option, params);
+        option.setOnClickListener(v -> {
+            if (!transitioning) {
+                clearHighlight();
+                onOptionSelected(option);
+            }
+        });
+        option.setOnHoverListener((view, event) -> {
+            if (transitioning) return true;
+            if (event.getActionMasked() == MotionEvent.ACTION_HOVER_ENTER
+                    || event.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE) {
+                clearHighlight();
+                highlightedOption = option;
+                option.setTextColor(HIGHLIGHT_COLOR);
+                option.setShadowLayer(dp(12), 0, 0, HIGHLIGHT_COLOR);
+            } else if (event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT) {
+                clearHighlight();
+            }
+            return false;
+        });
     }
 
     private void showMainMenu() {
