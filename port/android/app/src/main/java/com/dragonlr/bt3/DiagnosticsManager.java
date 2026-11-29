@@ -21,10 +21,16 @@ final class DiagnosticsManager {
     private DiagnosticsManager() { }
 
     static synchronized File startSession(Context context) {
+        if (activeLog != null && activeLog.isFile()) return activeLog;
         File dir = logDirectory(context);
         if (!dir.exists() && !dir.mkdirs()) return null;
-        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-        activeLog = new File(dir, "session_" + stamp + ".txt");
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
+        File candidate = new File(dir, "session_" + stamp + ".txt");
+        int suffix = 1;
+        while (candidate.exists()) {
+            candidate = new File(dir, "session_" + stamp + "_" + suffix++ + ".txt");
+        }
+        activeLog = candidate;
         append(activeLog, "DRAGONLR - REGISTRO DE SESION\n"
                 + "Inicio: " + dateNow() + "\n\n"
                 + deviceInfo(context) + "\n"
