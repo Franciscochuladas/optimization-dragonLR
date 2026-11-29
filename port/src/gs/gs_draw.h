@@ -154,6 +154,7 @@ typedef struct GsBackend {
     GsTex (*whiteTex)(void);              /* the 1x1 white texture made in init */
     GsTex (*texCreate)(uint32_t w, uint32_t h, int format, int levels); /* 0 = at capacity / unsupported */
     int (*texUpload)(GsTex tex, int level, uint32_t w, uint32_t h, int format, const void *px, uint32_t bytes); /* takes ownership of px; 0 = dropped */
+    int (*texUploadBorrowed)(GsTex tex, int level, uint32_t w, uint32_t h, int format, const void *px, uint32_t bytes); /* does not take ownership; data valid through frameEnd */
     void (*texDestroy)(GsTex tex);
     int (*texSlotsLeft)(void);            /* how many more textures it can take this frame */
     void (*targetEnsure)(int i);          /* create the attachments of shared target i */
