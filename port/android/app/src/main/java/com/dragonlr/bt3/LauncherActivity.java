@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -23,6 +24,7 @@ public class LauncherActivity extends Activity {
 
     private TextView highlightedOption;
     private LinearLayout currentMenuRoot;
+    private Typeface launcherTypeface;
     private boolean transitioning;
     private int menuScreen = 0;
 
@@ -50,8 +52,7 @@ public class LauncherActivity extends Activity {
         option.setText(label);
         option.setTextColor(NORMAL_COLOR);
         option.setTextSize(15);
-        option.setTypeface(android.graphics.Typeface.create(
-                "sans-serif-medium", android.graphics.Typeface.NORMAL));
+        option.setTypeface(launcherTypeface);
         option.setLetterSpacing(0.035f);
         option.setGravity(Gravity.CENTER_VERTICAL);
         option.setPadding(dp(2), dp(6), dp(12), dp(6));
@@ -221,6 +222,8 @@ public class LauncherActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        launcherTypeface = Typeface.createFromAsset(
+                getAssets(), "fonts/Barge-Black.otf");
         applyImmersiveMode();
         showMainMenu();
     }
