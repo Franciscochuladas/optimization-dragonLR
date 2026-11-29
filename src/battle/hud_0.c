@@ -83,7 +83,19 @@ void BtlGame_Draw(void) {
     }
 #endif
     BtlScript_UpdateView();
+#ifdef PORT
+    {
+        extern void Port_GsMarker(s32 effect);
+        Port_GsMarker(0x12); /* the pause screen is centred 2D art, not part of the fight's HUD */
+    }
+#endif
     PauseMenu_Draw();
+#ifdef PORT
+    {
+        extern void Port_GsMarker(s32 effect);
+        Port_GsMarker(0x13); /* restore the ordinary battle draw anchor */
+    }
+#endif
 }
 
 /* 1 while the battle sequence is in the fight state. */
