@@ -22,6 +22,12 @@
 #include "shaders.h"
 #include "ui.h"
 
+#if defined(BT3_ANDROID)
+#define GS_VERBOSE_ENABLED 1
+#else
+#define GS_VERBOSE_ENABLED (getenv("BT3_GS_VERBOSE") != NULL)
+#endif
+
 extern int Port_AspectMilli(void);
 
 /* ---- GL 3.3 core entry points (loaded through SDL_GL_GetProcAddress) ------------------------------ */
@@ -855,7 +861,7 @@ static void frame_end(void) {
         }
         if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && ev.key.key == SDLK_F11) { GsDraw_FullscreenToggle(); }
     }
-    if (getenv("BT3_GS_VERBOSE") != NULL && gGsFrame % 30 == 0) {
+    if (GS_VERBOSE_ENABLED && gGsFrame % 30 == 0) {
         fprintf(stderr, "gpu: frame %u: %u draws, %u vertices, %d targets, %d textures, %d pipelines, %u primitives of PS2-only passes dropped, %u native effects\n",
                 gGsFrame, gsDrawCount, gsVertCount + gsVuVertCount, gsTargetCount, gsTexCount, sPipeCount, gsSkipped, gsNative);
     }
@@ -1063,7 +1069,7 @@ static void frame_end(void) {
             if ((float)sw > (float)sh * want) { w = (int)((float)sh * want + 0.5f); } else { h = (int)((float)sw / want + 0.5f); }
             dx = (sw - w) / 2;
             dy = (sh - h) / 2;
-            if (getenv("BT3_GS_VERBOSE") != NULL) {
+            if (GS_VERBOSE_ENABLED) {
                 int ww, wh;
                 SDL_GetWindowSize(sWindow, &ww, &wh);
                 fprintf(stderr, "gl: present window %dx%d pixels %dx%d aspect %d -> picture %dx%d at (%d,%d)\n", ww, wh, sw, sh, Port_AspectMilli(), w, h, dx, dy);
