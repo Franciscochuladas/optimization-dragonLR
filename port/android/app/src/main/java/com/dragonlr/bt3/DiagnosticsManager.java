@@ -59,65 +59,63 @@ final class DiagnosticsManager {
     static synchronized void installCrashHandler(Context context) {
         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
-            File dir = logDirectory(context);
-            if (!dir.exists()) dir.mkdirs();
-            File crash = new File(dir, "crash_" +
-                    new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".txt");
-            StringBuilder report = new StringBuilder("DRAGONLR - INFORME DE CRASH\n")
-                    .append("Fecha: ").append(dateNow()).append("\n\n")
-                    .append(deviceInfo(context)).append("\n")
-                    .append(appInfo(context)).append("\n")
-                    .append("=== EXCEPCION ===\n")
+            if (activeLog == null || !activeLog.isFile()) startSession(context);
+            StringBuilder report = new StringBuilder("\n=== CRASH JAVA ===\n")
+                    .append("Fecha: ").append(dateNow()).append("\n")
                     .append("Hilo: ").append(thread.getName()).append("\n")
                     .append(error.toString()).append("\n");
             for (StackTraceElement item : error.getStackTrace()) report.append(" at ").append(item).append("\n");
-            append(crash, report.toString());
-            scheduleLogExpiry(context, crash);
+            append(activeLog, report.toString());
             if (previous != null) previous.uncaughtException(thread, error);
         });
     }
 
     static synchronized File createInstallerLog(Context context) throws IOException {
-        File dir = logDirectory(context);
-        if (!dir.exists() && !dir.mkdirs()) throw new IOException("No se pudo crear la carpeta de registros.");
-        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
-        File log = new File(dir, "iso_install_" + stamp + ".txt");
-        String header = "DRAGONLR - DIAGNOSTICO DE INSTALACION ISO\nInicio: " + dateNow() + "\n\n"
-                + deviceInfo(context) + "\n" + appInfo(context)
-                + "\n=== ETAPAS DEL INSTALADOR NATIVO ===\n";
-        try (FileOutputStream output = new FileOutputStream(log, false)) {
-            output.write(header.getBytes("UTF-8"));
-            output.flush();
-            output.getFD().sync();
-        }
-        scheduleLogExpiry(context, log);
-        return log;
+        if (activeLog == null || !activeLog.isFile()) startSession(context);
+        if (activeLog == null) throw new IOException("No se pudo crear el registro de sesión.");
+        append(activeLog, "\\n=== DIAGNOSTICO DE INSTALACION ISO ===\\nInicio: " + dateNow()
+                + "\\n=== ETAPAS DEL INSTALADOR NATIVO ===\\n");
+        return activeLog;
     }
 
     static synchronized void importNativeLog(Context context) {
         cleanupExpiredLogs(context);
-        File source = new File(context.getExternalFilesDir(null), "bt3.log");
-        if (!source.isFile() || source.length() == 0) return;
+        if (activeLog == null || !activeLog.isFile()) startSession(context);
+        if (activeLog == null) return;
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        long modified = source.lastModified();
-        if (modified <= prefs.getLong(PREF_NATIVE_LOG_TIME, 0L)) return;
-        File dir = logDirectory(context);
-        if (!dir.exists() && !dir.mkdirs()) return;
-        File target = new File(dir, "native_" +
-                new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(modified)) + ".txt");
-        try (FileInputStream input = new FileInputStream(source);
-             FileOutputStream output = new FileOutputStream(target)) {
-            output.write(("DRAGONLR - LOG NATIVO\nFecha del archivo: "
-                    + new Date(modified) + "\n\n" + deviceInfo(context) + "\n"
-                    + appInfo(context) + "\n=== SALIDA NATIVA ===\n")
-                    .getBytes("UTF-8"));
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-            output.flush();
-            prefs.edit().putLong(PREF_NATIVE_LOG_TIME, modified).apply();
-            scheduleLogExpiry(context, target);
-        } catch (Exception ignored) { }
+        File root = context.getExternalFilesDir(null);
+        if (root == null) return;
+        File nativeLog = new File(root, "bt3.log");
+        long nativeModified = nativeLog.isFile() ? nativeLog.lastModified() : 0L;
+        if (nativeModified > prefs.getLong(PREF_NATIVE_LOG_TIME, 0L) && nativeLog.length() > 0) {
+            try (FileInputStream input = new FileInputStream(nativeLog);
+                 FileOutputStream output = new FileOutputStream(activeLog, true)) {
+                output.write(("\\n=== LOG NATIVO DEL MOTOR (bt3.log) ===\\nFecha del archivo: "
+                        + new Date(nativeModified) + "\\n").getBytes("UTF-8"));
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.write("\\n=== FIN DEL LOG NATIVO ===\\n".getBytes("UTF-8"));
+                output.flush();
+                prefs.edit().putLong(PREF_NATIVE_LOG_TIME, nativeModified).apply();
+            } catch (Exception ignored) { }
+        }
+
+        File nativeCrash = new File(root, "bt3_crash.txt");
+        long crashModified = nativeCrash.isFile() ? nativeCrash.lastModified() : 0L;
+        if (crashModified > prefs.getLong("native_crash_time", 0L) && nativeCrash.length() > 0) {
+            try (FileInputStream input = new FileInputStream(nativeCrash);
+                 FileOutputStream output = new FileOutputStream(activeLog, true)) {
+                output.write(("\\n=== INFORME DE CRASH NATIVO (bt3_crash.txt) ===\\nFecha del archivo: "
+                        + new Date(crashModified) + "\\n").getBytes("UTF-8"));
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                output.write("\\n=== FIN DEL INFORME DE CRASH NATIVO ===\\n".getBytes("UTF-8"));
+                output.flush();
+                prefs.edit().putLong("native_crash_time", crashModified).apply();
+            } catch (Exception ignored) { }
+        }
     }
 
     /**
