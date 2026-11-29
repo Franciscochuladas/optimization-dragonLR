@@ -55,12 +55,19 @@ extern int gPortMusicPercent, gPortSePercent, gPortVoicePercent, gPortStagePerce
 /* Shared visual-particle budget. 100 keeps the original rate; lower values evenly
  * thin visual-only spawn requests without touching gameplay or simulation RNG. */
 int Port_FxAllowSpawn(void) {
+    /* This is a hot path: the launcher setting cannot change while the game is running.
+       Read it once instead of locking and searching the settings table for every particle. */
+    static int quality = -1;
     static unsigned int sequence;
-    int quality = Port_Setting("fx_reduction", 100);
     unsigned int slot;
 
-    if (quality <= 0) return 0;
-    if (quality >= 100) return 1;
+    if (quality < 0) {
+        quality = Port_Setting("fx_reduction", 100);
+        if (quality < 0) quality = 0;
+        if (quality > 100) quality = 100;
+    }
+    if (quality == 0) return 0;
+    if (quality == 100) return 1;
     slot = sequence++ % 100;
     return slot < (unsigned int)quality;
 }
@@ -1130,8 +1137,10 @@ static int pipeline_get(int ctx, int topo, int vu, int shadow) {
         /* The back end finds a pipeline by going through all it has made (some hundreds) and is asked once for
            every primitive: 6% of a fight frame's processor time in a profile. The answer is remembered here by
            key. A pipeline keeps its number for the whole run (they are only ever added), so nothing goes stale. */
-        static struct { uint32_t key; int idx; } cache[4096]; /* idx + 1; 0 = empty */
-        uint32_t h = (key * 2654435761u) >> 20;
+        /* 16K direct-mapped entries reduce collisions before the back end's linear pipeline search.
+           The cache is only about 128 KiB and pipeline indices remain stable for the whole run. */
+        static struct { uint32_t key; int idx; } cache[16384]; /* idx + 1; 0 = empty */
+        uint32_t h = (key * 2654435761u) >> 18;
         int i;
         if (cache[h].idx != 0 && cache[h].key == key) {
             return cache[h].idx - 1;
