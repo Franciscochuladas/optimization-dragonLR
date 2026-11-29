@@ -772,6 +772,10 @@ static void tex_decode(const TexDecode *d) {
     if (sDecWorkers < 0) {
         const char *e = getenv("BT3_TEX_THREADS");
         int n = e != NULL ? atoi(e) : SDL_GetNumLogicalCPUCores() - 2, i;
+#ifdef __ANDROID__
+        /* Leave CPU headroom for the game and render threads on mobile SoCs. The caller also decodes rows. */
+        if (e == NULL && n > 3) { n = 3; }
+#endif
         sDecWorkers = n < 0 ? 0 : n > 7 ? 7 : n;
         for (i = 0; i < sDecWorkers; i++) {
             pthread_t t;
