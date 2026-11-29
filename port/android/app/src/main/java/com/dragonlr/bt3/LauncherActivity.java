@@ -1197,8 +1197,11 @@ public class LauncherActivity extends Activity {
             if (entry == null) continue;
             String folder = entry.optString("folder", "");
             if (folder.isEmpty()) continue;
-            File installed = new File(new File(new File(getFilesDir(), "gamedata"), folder), ".installed");
-            if (!installed.isFile()) continue;
+            File internalInstalled = new File(
+                    new File(new File(getFilesDir(), "gamedata"), folder), ".installed");
+            File externalInstalled = new File(
+                    new File(new File(external, "gamedata"), folder), ".installed");
+            if (!internalInstalled.isFile() && !externalInstalled.isFile()) continue;
             String sourcePath = entry.optString("path", "");
             if (!sourcePath.isEmpty()) {
                 try {
