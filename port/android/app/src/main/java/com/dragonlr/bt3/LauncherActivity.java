@@ -13,8 +13,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -66,7 +64,6 @@ public class LauncherActivity extends Activity {
     private static final String PREFS_LIBRARY = "dragonlr_iso_library";
     private static final String PREF_LIBRARY_JSON = "entries";
     private static final String PREF_SELECTED_FOLDER = "selected_folder";
-    private static final String EXTRA_ISO_PATH = "dragonlr.iso.path";
     private static final String EXTRA_INSTALL_FOLDER = "dragonlr.iso.install";
 
     private void applyImmersiveMode() {
