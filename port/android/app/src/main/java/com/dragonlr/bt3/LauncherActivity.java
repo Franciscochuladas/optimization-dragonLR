@@ -74,7 +74,7 @@ public class LauncherActivity extends Activity {
         highlightedOption = target;
         if (highlightedOption != null) {
             highlightedOption.setTextColor(HIGHLIGHT_COLOR);
-            highlightedOption.setShadowLayer(dp(10), 0, 0, Color.rgb(255, 183, 35));
+            highlightedOption.setShadowLayer(dp(10.25f), 0, 0, Color.rgb(255, 183, 35));
             highlightedOption.animate().scaleX(1.025f).scaleY(1.025f).setDuration(110).start();
         }
     }
