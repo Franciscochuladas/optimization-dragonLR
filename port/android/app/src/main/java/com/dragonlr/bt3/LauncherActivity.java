@@ -49,14 +49,14 @@ public class LauncherActivity extends Activity {
         TextView option = new TextView(this);
         option.setText(label);
         option.setTextColor(NORMAL_COLOR);
-        option.setTextSize(19);
+        option.setTextSize(15);
         option.setTypeface(android.graphics.Typeface.create(
                 "sans-serif-medium", android.graphics.Typeface.NORMAL));
         option.setLetterSpacing(0.035f);
         option.setGravity(Gravity.CENTER_VERTICAL);
-        option.setPadding(dp(2), dp(11), dp(18), dp(11));
+        option.setPadding(dp(2), dp(6), dp(12), dp(6));
         option.setBackgroundColor(Color.TRANSPARENT);
-        option.setMinHeight(dp(48));
+        option.setMinHeight(dp(40));
         option.setFocusable(true);
         option.setClickable(false);
         return option;
@@ -82,7 +82,7 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        if (root.getChildCount() > 0) params.topMargin = dp(5);
+        if (root.getChildCount() > 0) params.topMargin = dp(1);
         root.addView(option, params);
     }
 
