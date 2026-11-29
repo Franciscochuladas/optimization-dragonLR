@@ -234,7 +234,7 @@ bool file_matches(const std::string &path, Uint64 size) {
 }
 
 void check_android_space(const std::string &root, Iso &iso, const std::vector<const IsoFile *> &take) {
-    Uint64 bytes = 0, files = 0;
+    Uint64 bytes = 0, files = 0, largest = 0;
     for (const IsoFile *f : take) {
         std::string u = upper(f->path);
         bool afs = u.rfind("DATA/", 0) == 0 && u.size() > 4 && u.compare(u.size() - 4, 4, ".AFS") == 0;
@@ -242,6 +242,7 @@ void check_android_space(const std::string &root, Iso &iso, const std::vector<co
             std::string out = root + "gamedata/disc/" + u;
             if (!file_matches(out, f->size)) {
                 bytes += f->size;
+                if (f->size > largest) largest = f->size;
                 files++;
             }
             continue;
@@ -265,6 +266,7 @@ void check_android_space(const std::string &root, Iso &iso, const std::vector<co
             snprintf(name, sizeof(name), "%05u.bin", i);
             if (!file_matches(dir + name, size)) {
                 bytes += size;
+                if (size > largest) largest = size;
                 files++;
             }
         }
@@ -275,7 +277,7 @@ void check_android_space(const std::string &root, Iso &iso, const std::vector<co
     }
     Uint64 available = (Uint64)space.f_bavail * (Uint64)space.f_frsize;
     // Reserve one 4 KiB filesystem block per output file, 5% safety margin and 16 MiB for metadata/temp files.
-    Uint64 required = bytes + files * 4096 + bytes / 20 + (16ull << 20);
+    Uint64 required = bytes + files * 4096 + bytes / 20 + largest + (16ull << 20);
     if (available < required) {
         char msg[256];
         snprintf(msg, sizeof(msg),
