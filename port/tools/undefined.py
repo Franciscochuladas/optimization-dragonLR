@@ -8,7 +8,7 @@ import buildkey
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # The build variants (BT3_CC): see toolchain.py.
-from toolchain import VARIANT, WIN, MAC, BITS64, PREFIX, CLANG_TARGET, OBJ, DATA, sdl3, llvm
+from toolchain import VARIANT, WIN, MAC, ANDROID, WINDOWED, BITS64, PREFIX, CLANG_TARGET, ANDROID_TRIPLE, OBJ, DATA, sdl3, llvm
 
 # macOS / arm64: x86 code-generation flags have no meaning there. Software float is not a front-end option on arm64:
 # the IR is made as usual and the code generator is told there is no floating-point unit (llc -mattr, below), which
@@ -19,7 +19,8 @@ MAC_FLAGS = ["-fno-vectorize", "-fno-slp-vectorize", "-Wno-error=return-mismatch
              "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types", "-Wno-error=implicit-function-declaration", "-Wno-error=implicit-int"]
 MAC_IR = ["-Xclang", "-disable-llvm-passes"]  # the window pass sees the code as written ((u32)p is still a ptrtoint and a
 # trunc, not folded into a shift or a mask); macwin.run optimises after it
-MAC_LLC = ["-mtriple=arm64-apple-macos11", "-mattr=-fp-armv8,-neon", "-relocation-model=pic"]
+MAC_LLC = [f"-mtriple={ANDROID_TRIPLE}" if ANDROID else "-mtriple=arm64-apple-macos11", "-mattr=-fp-armv8,-neon", "-relocation-model=pic"]
+ANDROID_CFLAGS = ["-fPIC", "-DBT3_ANDROID=1"] + ([f"-I{os.environ['BT3_SDL3']}/include"] if ANDROID and os.environ.get("BT3_SDL3") else [])
 
 def variant(cmd):
     """The command for this build variant: clang for everything built with software float, 64-bit or Windows flags."""
@@ -28,6 +29,10 @@ def variant(cmd):
         cc = llvm("clang++" if cmd[0] == "g++" else "clang") if soft else ("clang++" if cmd[0] == "g++" else "clang")
         target = CLANG_TARGET if soft else ["-arch", "arm64", "-mmacosx-version-min=11.0", f"-I{os.environ.get('BT3_SDL3', '/opt/homebrew/opt/sdl3')}/include"]
         return [cc] + target + [a for a in cmd[1:] if a not in MAC_DROP] + (["-fms-extensions"] + MAC_FLAGS if soft else [])
+    if ANDROID:  # as macOS: LLVM's clang for both kinds of code
+        soft = "-msoft-float" in cmd
+        cc = llvm("clang++" if cmd[0] == "g++" else "clang")
+        return [cc] + CLANG_TARGET + ANDROID_CFLAGS + [a for a in cmd[1:] if a not in MAC_DROP] + (["-fms-extensions"] + MAC_FLAGS if soft else [])
     if BITS64:
         cmd = ["-m64" if a == "-m32" else a for a in cmd if a != "-malign-double"]
     if WIN:
@@ -43,7 +48,7 @@ def variant(cmd):
     return ["clang"] + CLANG_TARGET + cmd[1:] + ["-mno-x87", "-Wno-error=return-mismatch"] + extra
 
 def run(cmd, **kw):
-    if MAC and "-msoft-float" in cmd:  # software float on arm64 is a code-generator option: through IR and llc
+    if WINDOWED and "-msoft-float" in cmd:  # software float on arm64 is a code-generator option: through IR and llc
         return mac_soft(variant(cmd), **kw)
     return subprocess.run(variant(cmd), **kw)
 
@@ -87,17 +92,17 @@ def compile_ee(cmd, src, o):
         return r
     i = pathlib.Path(str(o)[:-2] + ".i")
     i.write_text(eeconst.transform(r.stdout))
-    if BITS64 and (cmd[0] == "clang" or MAC) and not o.name.startswith("nl_"):  # the game's pointers: 4 bytes (not the maths library: no game text)
+    if BITS64 and (cmd[0] == "clang" or WINDOWED) and not o.name.startswith("nl_"):  # the game's pointers: 4 bytes (not the maths library: no game text)
         import ptr32
         std = next((a for a in cmd if a.startswith("-std=")), "-std=gnu89")
         try:
             text = ptr32.transform(str(i), ["-x", "cpp-output"] + (CLANG_TARGET or ["-m64"]) + [std, "-fms-extensions", "-w", "-Wno-error=return-mismatch"] +
                                    (["-mno-ms-bitfields"] if WIN else []) +
-                                   (["-Wno-error=return-type"] if MAC else []))  # (pip's libclang 18: the older name of return-mismatch)
+                                   (["-Wno-error=return-type"] if WINDOWED else []))  # (pip's libclang 18: the older name of return-mismatch)
         except RuntimeError as e:
             return subprocess.CompletedProcess(cmd, 1, "", f"ptr32: {e}\n")
         i.write_text(text, encoding="latin-1")
-    if cmd[0] == "clang" or MAC:  # no -fpreprocessed: the input is named as preprocessed, and the forced includes are dropped
+    if cmd[0] == "clang" or WINDOWED:  # no -fpreprocessed: the input is named as preprocessed, and the forced includes are dropped
         c2, skip = [], False
         for a in cmd:
             if skip:
@@ -106,7 +111,7 @@ def compile_ee(cmd, src, o):
                 skip = True
             else:
                 c2.append(a)
-        if MAC:  # through LLVM IR: the game's addresses become offsets in the window (macwin), then arm64 code, no FPU
+        if WINDOWED:  # through LLVM IR: the game's addresses become offsets in the window (macwin), then arm64 code, no FPU
             ll = pathlib.Path(str(o)[:-2] + ".ll")
             r = subprocess.run(c2 + ["-S", "-emit-llvm"] + MAC_IR + ["-x", "cpp-output", str(i), "-o", str(ll)], cwd=ROOT, capture_output=True, text=True)
             return r if r.returncode else mac_pending(ll, o, o.name.startswith(("pc_", "nl_")))
@@ -134,6 +139,8 @@ def main():
     OBJ.mkdir(parents=True, exist_ok=True)
     key = buildkey.flags()  # (first: a key that cannot be used stops the build before anything is compiled)
     fs = portsrc.sources()
+    if WINDOWED:
+        __import__("macwin").plugin()  # built once, before the parallel compiles use it
     with concurrent.futures.ProcessPoolExecutor(16) as ex:
         res = list(ex.map(cc, fs))
     pending = [p for _, _, _, p in res if p]  # (the macOS build: files waiting for mac_finish)
@@ -155,7 +162,13 @@ def main():
         if blank:
             (DATA / "SKELETON").write_text("built from port/data: finish with make_dat.py\n")
         for f in (sorted((ROOT / "port/data").glob("*.s")) if blank else real):
-            if MAC:  # Mach-O names and window offsets for the tables' pointers (macho.py)
+            if ANDROID:  # pointers in the tables: written at start (elfwin.py)
+                import elfwin
+                m = DATA / f.name
+                m.write_text(elfwin.asm(f.read_text()))
+                r = subprocess.run([llvm("clang")] + CLANG_TARGET + ["-c", "-x", "assembler", str(m), "-o", str(DATA / (f.name[:-2] + ".o"))],
+                                   cwd=ROOT, capture_output=True, text=True)
+            elif MAC:  # Mach-O names and window offsets for the tables' pointers (macho.py)
                 import macho
                 m = DATA / f.name
                 m.write_text(macho.asm(f.read_text()))
@@ -300,7 +313,7 @@ def main():
     # Native Windows has a 32767-character CreateProcess limit; absolute object paths exceed it.
     argsfile = ROOT / "port/build/nm-objects.rsp"
     argsfile.write_text("\n".join('"' + p.replace('\\', '/') + '"' for p in objs))
-    out = subprocess.run([llvm("llvm-nm") if MAC else PREFIX + "nm", "-A", "@" + str(argsfile)], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([llvm("llvm-nm") if WINDOWED else PREFIX + "nm", "-A", "@" + str(argsfile)], capture_output=True, text=True, check=True).stdout
     for l in out.splitlines():
         m = re.match(r"\S+:\s*([0-9a-f]*)\s+(\w)\s+(\S+)$", l)
         if not m:

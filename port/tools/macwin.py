@@ -2,10 +2,10 @@
 (port/tools/macwin/macwin.cpp, an LLVM pass plugin built here on first use with Homebrew's LLVM) to an .ll file in
 place. See the top of macwin.cpp."""
 import os, pathlib, re, subprocess
-from toolchain import ROOT, llvm
+from toolchain import ROOT, ANDROID, llvm
 
 SRC = ROOT / "port/tools/macwin/macwin.cpp"
-PLUGIN = ROOT / "port/build/macwin.dylib"
+PLUGIN = ROOT / ("port/build/macwin.so" if ANDROID else "port/build/macwin.dylib")
 # clang writes a plain bitcast between a 4-byte and an ordinary pointer in a conditional expression that mixes the
 # two, which the IR reader rejects (irfix.py does the same fix for the Linux and Windows builds)
 BITCAST = re.compile(r'^(\s*%[\w.$-]+ = )bitcast (ptr(?: addrspace\(27[12]\))? \S+) to (ptr(?: addrspace\(27[12]\))?)(?=,|$)', re.M)
@@ -15,8 +15,11 @@ def plugin():
         return PLUGIN
     flags = subprocess.run([llvm("llvm-config"), "--cxxflags", "--ldflags"], capture_output=True, text=True, check=True).stdout.split()
     PLUGIN.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([llvm("clang++"), "-shared", "-fPIC", "-O2", "-isysroot", subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True).stdout.strip(),
-                    "-undefined", "dynamic_lookup", str(SRC), "-o", str(PLUGIN)] + flags, check=True)
+    host = [] if ANDROID else ["-isysroot", subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True).stdout.strip(),
+                               "-undefined", "dynamic_lookup"]  # (ANDROID: the pass runs on the Linux build machine)
+    part = PLUGIN.with_name(f"{PLUGIN.name}.{os.getpid()}")  # (parallel compiles: never a half-written plugin)
+    subprocess.run([llvm("clang++"), "-shared", "-fPIC", "-O2"] + host + [str(SRC), "-o", str(part)] + flags, check=True)
+    os.replace(part, PLUGIN)
     return PLUGIN
 
 # GNU ld's --wrap and --defsym of link.py's `common` flags, applied by the pass (ld64 has neither)
@@ -26,7 +29,9 @@ ABS = {"D_3BE71C": 0x3BE71C}
 SIGS = ROOT / "port/build/mac_sigs.txt"  # every function the program defines, with its kinds (the top of macwin.cpp)
 
 def opt(ll, passes, opts):
-    return subprocess.run([llvm("opt"), "-load-pass-plugin", str(plugin()), "-passes=" + passes] + opts, capture_output=True, text=True)
+    elf = ["-bt3-elf"] if ANDROID else []
+    so = str(plugin())  # (-load too: the plugin's options must exist when the command line is read)
+    return subprocess.run([llvm("opt"), "-load=" + so, "-load-pass-plugin=" + so, "-passes=" + passes] + elf + opts, capture_output=True, text=True)
 
 def defs(ll):
     """First step, for every module: the functions it defines, into ll.defs (made into SIGS by sigs())."""

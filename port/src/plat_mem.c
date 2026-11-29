@@ -26,7 +26,7 @@ static uint32_t sHeapNext = HEAP_FIRST, sHeapEnd = HEAP_END;
 
 /* The 64-bit builds (the game's pointers 4 bytes wide, ptr32.py) keep the port's blocks for the game in a region of
    their own (Port_LowAlloc); the 32-bit build uses the C library's. */
-#if defined(__x86_64__) || defined(__APPLE__)
+#if defined(__x86_64__) || defined(__APPLE__) || defined(BT3_ANDROID)
 #define PORT_LOW_REGION 1
 #else
 #define PORT_LOW_REGION 0
@@ -173,6 +173,94 @@ int __wrap_main(int argc, char **argv) {
     tib->StackBase = base;
     tib->StackLimit = limit;
     *dealloc = old;
+    return sResult;
+}
+
+#elif defined(BT3_ANDROID)
+/* ------------------------------------------------------------------------------------------------------ Android
+   The window of macOS (port_addr.h), in a shared library. The loader (port/android/loader.c) reserves the whole
+   4 GB window, which starts on a 4 GB boundary, and loads this library 0x20000000 into it, so:
+     - mapping a region is MAP_FIXED inside our own reservation;
+     - the data tables' pointers are written here (section bt3_fix, port/tools/elfwin.py);
+     - the game's main() runs on a thread of its own whose stack lies in the window (Android's Java runtime checks
+       the stack pointer against the thread's stack, so the stack is given to the thread, not switched to). */
+#include <pthread.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+void *Port_Window; /* the window's base for the game's code (port/tools/macwin/macwin.cpp) */
+
+__attribute__((constructor(101))) static void window_base(void) {
+    Port_Window = (void *)PORT_WINDOW;
+}
+
+struct Fix { uint32_t *slot; const void *target; };
+extern const struct Fix __start_bt3_fix[] __attribute__((visibility("hidden")));
+extern const struct Fix __stop_bt3_fix[] __attribute__((visibility("hidden")));
+
+static void *map_at(uint32_t addr, uint32_t size) {
+    uintptr_t page = (uintptr_t)getpagesize(), at = (PORT_WINDOW + addr) & ~(page - 1);
+    size_t n = (size_t)((PORT_WINDOW + addr + size - at + page - 1) & ~(page - 1));
+    void *p = mmap((void *)at, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+
+    return p == (void *)at ? p : NULL;
+}
+
+static void map(uint32_t addr, uint32_t size, const char *what) {
+    if (map_at(addr, size) == NULL) {
+        fprintf(stderr, "bt3: cannot map %s at window + 0x%08X\n", what, addr);
+        exit(2);
+    }
+}
+
+static void map_heap(void) {
+    map(HEAP_BASE, HEAP_END - HEAP_BASE, "the game heap");
+}
+
+#define STACK_BASE 0x02000000u
+#define STACK_SIZE 0x01000000u
+extern int main(int argc, char **argv);
+PORT_HOST static int sArgc = 0, sResult = 0;
+PORT_HOST static char **sArgv = NULL;
+
+/* fn() with the stack pointer at `top` (gs/state.c: the copy back of a saved state). */
+__asm__(".text\n.globl Port_CallOnStack\n.hidden Port_CallOnStack\n.p2align 2\nPort_CallOnStack:\n"
+        "    stp x29, x30, [sp, #-16]!\n    mov x29, sp\n    mov sp, x1\n    blr x0\n"
+        "    mov sp, x29\n    ldp x29, x30, [sp], #16\n    ret\n");
+
+static void *game_thread(void *arg) {
+    (void)arg;
+    sGameStackTop = (uint8_t *)__builtin_frame_address(0);
+    sResult = main(sArgc, sArgv);
+    return NULL;
+}
+
+__attribute__((visibility("default"))) int Port_AndroidMain(int argc, char **argv) {
+    const struct Fix *f;
+    pthread_attr_t attr;
+    pthread_t th;
+    void *stack;
+
+    if ((PORT_WINDOW & 0xFFFFFFFFu) != 0) {
+        fprintf(stderr, "bt3: the library was not loaded at the address it needs (window at %p)\n", (void *)PORT_WINDOW);
+        return 4;
+    }
+    for (f = __start_bt3_fix; f < __stop_bt3_fix; f++) {
+        *f->slot = (uint32_t)(uintptr_t)f->target;
+    }
+    sArgc = argc;
+    sArgv = argv;
+    stack = map_at(STACK_BASE, STACK_SIZE);
+    if (stack == NULL || pthread_attr_init(&attr) != 0 || pthread_attr_setstack(&attr, stack, STACK_SIZE) != 0) {
+        fprintf(stderr, "bt3: no room for the game's stack\n");
+        return 2;
+    }
+    gPortStage = "the game is running (on its stack in the window)";
+    if (pthread_create(&th, &attr, game_thread, NULL) != 0) {
+        fprintf(stderr, "bt3: cannot start the game thread\n");
+        return 2;
+    }
+    pthread_join(th, NULL);
     return sResult;
 }
 
@@ -392,6 +480,8 @@ static void Port_LoadGameData(void) {
     uint32_t count, i, k;
 #ifdef _WIN32
     long n = (long)GetModuleFileNameA(NULL, exe, sizeof(exe) - 1);
+#elif defined(BT3_ANDROID) /* the library lies inside the APK: the loader names the files that came with it */
+    long n = (long)snprintf(exe, sizeof(exe), "%s", getenv("BT3_PROGRAM") != NULL ? getenv("BT3_PROGRAM") : "bt3");
 #elif defined(__APPLE__)
     uint32_t exeSize = sizeof(exe) - 1;
     long n = _NSGetExecutablePath(exe, &exeSize) == 0 ? (long)strlen(exe) : -1;
@@ -611,7 +701,9 @@ __attribute__((constructor)) static void Port_MapMemory(void) {
     gPortStage = "reading the game's programs from gamedata";
     Port_LoadGameData();
     gPortStage = "reserving the game's memory";
-#if defined(__APPLE__)
+#if defined(BT3_ANDROID)
+    low_region_take(); /* (the stack is mapped already: Port_AndroidMain) */
+#elif defined(__APPLE__)
     map(STACK_BASE, STACK_SIZE, "the game thread's stack");
     low_region_take(); /* the region of Port_LowAlloc, now (see there) */
 #elif defined(__x86_64__) && !defined(_WIN32)
@@ -661,7 +753,7 @@ static void low_region_take(void) {
             exit(2);
         }
         sLowCommitted = sLowArena;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(BT3_ANDROID)
         sLowArena = map_at(LOW_ARENA_BASE, LOW_ARENA_SIZE); /* (pages are only taken as they are first used) */
         if (sLowArena == NULL) {
             fprintf(stderr, "bt3: the window has no room for the port's own blocks\n");

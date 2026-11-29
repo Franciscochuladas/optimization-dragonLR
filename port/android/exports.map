@@ -1,0 +1,4 @@
+{
+  global: Port_AndroidMain;
+  local: *;
+};

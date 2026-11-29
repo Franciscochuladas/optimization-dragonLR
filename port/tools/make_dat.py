@@ -49,6 +49,24 @@ def mac_sections(exe):
                 secs.append((int(cur["addr"], 16), int(p[1]), int(cur["size"], 16)))
     return secs
 
+def elf_info(image, exe):
+    """Android: lld's map places the tables (game address = 0x20000000 + address in the library); where in the file
+    gPortDataStripped lies."""
+    placed = {}
+    for l in open(str(exe) + ".map"):
+        m = re.match(r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+\S*obj_data\w*/(\S+)\.o:\(\.data\)\s*$", l)
+        if m and int(m.group(2), 16):
+            placed[m.group(3)] = (0x20000000 + int(m.group(1), 16), int(m.group(2), 16))
+    flag = next((int(l.split()[0], 16) for l in subprocess.run([toolchain.llvm("llvm-nm"), str(exe)], capture_output=True, text=True).stdout.splitlines()
+                 if l.endswith(" gPortDataStripped")), None)
+    phoff, = struct.unpack_from("<Q", image, 32)
+    phsize, phnum = struct.unpack_from("<HH", image, 54)
+    for k in range(phnum):
+        kind, _, off, va, _, filesz = struct.unpack_from("<IIQQQQ", image, phoff + k * phsize)
+        if kind == 1 and flag is not None and va <= flag < va + filesz:
+            return placed, off + flag - va
+    return placed, None
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=str(toolchain.EXE))
@@ -64,7 +82,10 @@ def main():
         elif len(p) == 2 and p[0] == "checksum":
             checksum = int(p[1], 16)
     placed = mac_placed(exe) if toolchain.MAC else {}
-    for l in open(str(exe) + ".map") if not toolchain.MAC else ():
+    flag_off = None
+    if toolchain.ANDROID:
+        placed, flag_off = elf_info(image, exe)
+    for l in open(str(exe) + ".map") if not (toolchain.MAC or toolchain.ANDROID) else ():
         m = re.match(r"^\s*\.data\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+\S*obj_data\w*/(\S+)\.o\s*$", l)
         if m and int(m.group(2), 16):
             placed[m.group(3)] = (int(m.group(1), 16), int(m.group(2), 16))
@@ -90,15 +111,15 @@ def main():
             raise SystemExit(f"{name}: {off} bytes in port/data, {size} in the program")
     # the mark that this program does not work without its list (gPortDataStripped, plat_mem.c)
     secs = mac_sections(exe) if toolchain.MAC else []
-    lines = [] if toolchain.MAC else subprocess.run([PREFIX + "objdump", "-h", str(exe)], capture_output=True, text=True).stdout.splitlines()
+    lines = [] if toolchain.MAC or toolchain.ANDROID else subprocess.run([PREFIX + "objdump", "-h", str(exe)], capture_output=True, text=True).stdout.splitlines()
     for k, l in enumerate(lines):
         m = re.match(r"\s*\d+\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)", l)
         if m and k + 1 < len(lines) and "CONTENTS" in lines[k + 1]:
             secs.append((int(m.group(3), 16), int(m.group(5), 16), int(m.group(2), 16)))
-    flag = next((int(l.split()[0], 16) for l in subprocess.run([toolchain.llvm("llvm-nm") if toolchain.MAC else PREFIX + "nm", str(exe)],
+    flag = None if toolchain.ANDROID else next((int(l.split()[0], 16) for l in subprocess.run([toolchain.llvm("llvm-nm") if toolchain.MAC else PREFIX + "nm", str(exe)],
                                                               capture_output=True, text=True).stdout.splitlines()
                  if l.endswith(" _gPortDataStripped" if toolchain.MAC else " gPortDataStripped")), None)
-    off = next((o + flag - va for va, o, size in secs if flag is not None and va <= flag < va + size), None)
+    off = flag_off if toolchain.ANDROID else next((o + flag - va for va, o, size in secs if flag is not None and va <= flag < va + size), None)
     if off is None:
         raise SystemExit("gPortDataStripped not found in the program's data")
     image[off:off + 4] = struct.pack("<I", 1)

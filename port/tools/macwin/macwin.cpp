@@ -42,10 +42,16 @@
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/Passes/PassBuilder.h"
+#include "llvm/Config/llvm-config.h"
+#if LLVM_VERSION_MAJOR >= 22
 #include "llvm/Plugins/PassPlugin.h"
+#else
+#include "llvm/Passes/PassPlugin.h"
+#endif
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Utils/ModuleUtils.h"
 #include <map>
 #include <vector>
 
@@ -58,6 +64,10 @@ namespace {
 // calls inside the module that defines NAME stay, as with --wrap); a declared global NAME=ADDR is the game address
 // ADDR, i.e. W + ADDR.
 cl::list<std::string> Wrap("bt3-wrap", cl::desc("functions to wrap, as GNU ld --wrap"), cl::CommaSeparated);
+// Android (an ELF shared library): the window symbol is __ehdr_start (the library is loaded 0x20000000 into the
+// window, port/android/loader.c), and a global whose initial value holds a game address made from a symbol is filled
+// by a constructor, as ELF has no relocation for it (lowerInitialisers).
+cl::opt<bool> Elf("bt3-elf", cl::desc("ELF shared library (Android)"), cl::init(false));
 cl::list<std::string> Abs("bt3-abs", cl::desc("NAME=ADDR: a symbol at a game address"), cl::CommaSeparated);
 // The port's own files: an ordinary pointer cast to a 32-bit integer there is not taken for a game address (the port
 // converts with Port_Addr, port/src/port_addr.h, and the optimizer may turn that into such a cast).
@@ -96,9 +106,10 @@ struct Window {
 
     Constant *window() {
         if (!W) {
-            GlobalVariable *mh = M.getGlobalVariable("_mh_execute_header");
+            const char *name = Elf ? "__ehdr_start" : "_mh_execute_header";
+            GlobalVariable *mh = M.getGlobalVariable(name);
             if (!mh) {
-                mh = new GlobalVariable(M, I8, true, GlobalValue::ExternalLinkage, nullptr, "_mh_execute_header");
+                mh = new GlobalVariable(M, I8, true, GlobalValue::ExternalLinkage, nullptr, name);
                 mh->setVisibility(GlobalValue::HiddenVisibility);
                 mh->setDSOLocal(true);
             }
@@ -568,7 +579,7 @@ struct Window {
         // names again, so that they meet their definitions.
         std::vector<GlobalValue *> labelled;
         for (GlobalValue &G : M.global_values()) {
-            if (G.getName().starts_with("\1") && !G.getName().starts_with("\1_")) { // (the SDK's own labels, "\1_fopen", are Mach-O names already)
+            if (G.getName().starts_with("\1") && (Elf || !G.getName().starts_with("\1_"))) { // (the SDK's own labels, "\1_fopen", are Mach-O names already)
                 labelled.push_back(&G);
             }
         }
@@ -626,6 +637,89 @@ struct Window {
         }
     }
 
+    // Does this constant need "address - window", which only code can compute on ELF?
+    bool needsCode(Constant *C) {
+        if (isa<GlobalValue>(C) || isa<ConstantData>(C)) {
+            return false;
+        }
+        if (auto *CE = dyn_cast<ConstantExpr>(C)) {
+            if (CE->getOpcode() == Instruction::Sub || CE->getOpcode() == Instruction::Trunc) {
+                return true;
+            }
+            if (CE->getOpcode() == Instruction::PtrToInt && CE->getType()->getIntegerBitWidth() < 64) {
+                return true;
+            }
+        }
+        for (Use &U : C->operands()) {
+            if (needsCode(cast<Constant>(U.get()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // The initial value without the parts that need code; each of those goes into `out` with its place.
+    Constant *split(Constant *C, std::vector<Value *> &path, std::vector<std::pair<std::vector<Value *>, Constant *>> &out) {
+        if (isa<ConstantStruct>(C) || isa<ConstantArray>(C)) {
+            std::vector<Constant *> ops;
+            bool changed = false;
+            for (unsigned i = 0; i < C->getNumOperands(); i++) {
+                path.push_back(ConstantInt::get(I32, i));
+                Constant *o = cast<Constant>(C->getOperand(i));
+                Constant *n = split(o, path, out);
+                path.pop_back();
+                changed |= n != o;
+                ops.push_back(n);
+            }
+            if (!changed) {
+                return C;
+            }
+            if (auto *S = dyn_cast<ConstantStruct>(C)) {
+                return ConstantStruct::get(S->getType(), ops);
+            }
+            return ConstantArray::get(cast<ConstantArray>(C)->getType(), ops);
+        }
+        Constant *f = fixC(C);
+        if (f != C && needsCode(f)) {
+            out.push_back({path, f});
+            return Constant::getNullValue(C->getType());
+        }
+        return f;
+    }
+    void lowerInitialisers() {
+        Function *ctor = nullptr;
+        IRBuilder<> B(Ctx);
+        std::vector<GlobalVariable *> globals;
+        for (GlobalVariable &G : M.globals()) {
+            if (G.hasInitializer() && !G.getName().starts_with("llvm.")) {
+                globals.push_back(&G);
+            }
+        }
+        for (GlobalVariable *G : globals) {
+            std::vector<Value *> path{ConstantInt::get(I32, 0)};
+            std::vector<std::pair<std::vector<Value *>, Constant *>> late;
+            Constant *init = split(G->getInitializer(), path, late);
+            if (init != G->getInitializer()) {
+                G->setInitializer(init);
+            }
+            if (late.empty()) {
+                continue;
+            }
+            if (!ctor) {
+                ctor = Function::Create(FunctionType::get(Type::getVoidTy(Ctx), false), GlobalValue::InternalLinkage, "bt3.window.init", M);
+                B.SetInsertPoint(BasicBlock::Create(Ctx, "entry", ctor));
+            }
+            G->setConstant(false);
+            for (auto &[where, value] : late) {
+                Value *slot = B.CreateInBoundsGEP(G->getValueType(), G, where);
+                B.CreateAlignedStore(value, slot, Align(1), true); // (volatile: not to be folded back into the data)
+            }
+        }
+        if (ctor) {
+            B.CreateRetVoid();
+            appendToGlobalCtors(M, ctor, 101);
+        }
+    }
+
     bool run() {
         linkNames();
         if (!Defs.empty()) {
@@ -650,8 +744,11 @@ struct Window {
                 fixCall(CI);
             }
         }
+        if (Elf) {
+            lowerInitialisers();
+        }
         for (GlobalVariable &G : M.globals()) {
-            if (G.hasInitializer()) {
+            if (!Elf && G.hasInitializer()) {
                 Constant *f = fixC(G.getInitializer());
                 if (f != G.getInitializer()) {
                     G.setInitializer(f);

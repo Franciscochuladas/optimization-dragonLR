@@ -13,7 +13,7 @@ Usage: port/tools/make_state.py  (run by link.py after a successful link; BT3_CC
 import bisect, itertools, pathlib, re, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from toolchain import OBJ, DATA, EXE, MAC
+from toolchain import OBJ, DATA, EXE, MAC, ANDROID
 
 PORT_STATE = {"headless", "mathf_pc", "plat_file", "plat_libm", "plat_mc", "plat_mem", "plat_sndstate", "plat_stub", "plat_sys", "softfloat_ps2",
               "vu0_a", "vu0_b", "gs_marker"}
@@ -88,9 +88,31 @@ def linux_map(text):
             (ranges if is_game(obj) else others).append((addr, addr + size))
     return ranges, others, text
 
+def lld_map(text):
+    """lld's map (the Android build): "VMA LMA Size Align  object:(section)" lines, the symbols under them. Addresses
+    become game addresses: the library is loaded 0x20000000 into the window."""
+    ranges, others, marks, out = [], [], {}, None
+    for l in text.splitlines():
+        m = re.match(r"^\s*([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+\d+ ( *)(.*)$", l)
+        if not m:
+            continue
+        addr, size, depth, what = int(m.group(1), 16), int(m.group(3), 16), len(m.group(4)), m.group(5)
+        if depth == 0:
+            out = what  # an output section
+        elif depth == 8:  # an input section
+            s = re.match(r"(.*):\((.*)\)$", what)
+            if s and out and out.startswith(WRITABLE) and size:
+                a = 0x20000000 + addr
+                (ranges if is_game(s.group(1)) else others).append((a, a + size))
+        elif what in ("gPortResim", "gPortVBlanks"):
+            marks[what] = 0x20000000 + addr
+    return ranges, others, "".join(f"   0x{v:x} {k}\n" for k, v in marks.items())
+
 def main():
     text = pathlib.Path(str(EXE) + ".map").read_text(errors="replace")
-    if MAC:
+    if ANDROID:
+        ranges, others, text = lld_map(text)
+    elif MAC:
         ranges, others, text = mac_map(text)
     else:
         ranges, others, text = linux_map(text)

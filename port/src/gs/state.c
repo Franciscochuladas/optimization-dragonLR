@@ -50,6 +50,8 @@ static void regions_init(void) {
     FILE *fp;
 #ifdef _WIN32
     long n = (long)GetModuleFileNameA(NULL, exe, sizeof(exe) - 1);
+#elif defined(BT3_ANDROID) /* the library lies inside the APK: the loader names the files that came with it */
+    long n = (long)snprintf(exe, sizeof(exe), "%s", getenv("BT3_PROGRAM") != NULL ? getenv("BT3_PROGRAM") : "bt3");
 #elif defined(__APPLE__)
     uint32_t cap = sizeof(exe) - 1;
     long n = _NSGetExecutablePath(exe, &cap) == 0 ? (long)strlen(exe) : -1;
@@ -74,14 +76,14 @@ static void regions_init(void) {
             int marks = 0;
             while (sRegions < MAX_REGIONS - 2 && fscanf(fp, "%llx %llx", &a, &size) == 2) {
                 if (a < 2) {
-#ifdef __APPLE__ /* (the list holds game addresses: offsets in the window, port_addr.h) */
+#if defined(__APPLE__) || defined(BT3_ANDROID) /* (the list holds game addresses: offsets in the window, port_addr.h) */
                     marks += size == Port_Addr(a == 0 ? (const void *)&gPortResim : (const void *)&gPortVBlanks);
 #else
                     marks += (uintptr_t)size == (a == 0 ? (uintptr_t)&gPortResim : (uintptr_t)&gPortVBlanks);
 #endif
                     continue;
                 }
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(BT3_ANDROID)
                 sRegion[sRegions].p = (const uint8_t *)Port_Ptr((uint32_t)a);
 #else
                 sRegion[sRegions].p = (const uint8_t *)(uintptr_t)a;
@@ -206,8 +208,8 @@ void Port_StateLog(unsigned vblank, const void *fight, unsigned fightSize) {
  *                    one's checksum, restore, run the n again and compare each. What online play does when an
  *                    input arrives late: several frames are undone and replayed.
  * ------------------------------------------------------------------------------------------------------------- */
-#if defined(__x86_64__) || defined(__APPLE__)
-#ifdef __APPLE__
+#if defined(__x86_64__) || defined(__APPLE__) || defined(BT3_ANDROID)
+#if defined(__APPLE__) || defined(BT3_ANDROID)
 /* macOS: as on Windows, the registers are kept with a setjmp (the C library's, without the signal mask: macOS has
    no ucontext functions on arm64) and the copy back runs on another stack through the port's stack switch. */
 #include <setjmp.h>
@@ -230,7 +232,7 @@ extern void Port_PadPlaySeek(long pos);
 typedef struct Snapshot {
     struct { uint8_t *at; size_t n; uint8_t *copy; size_t cap; } part[MAX_PARTS];
     int parts;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(BT3_ANDROID)
     jmp_buf jb;
 #elif defined(_WIN32)
     void *jb[5];
@@ -281,7 +283,7 @@ static int __attribute__((noinline)) state_save(Snapshot *s) {
     s->padPos = Port_PadPlayPos();
     s->loaded = 0;
     part_save(s, sp, (size_t)(top - sp)); /* the stack last: this frame's own contents as they are now */
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(BT3_ANDROID)
     if (_setjmp(s->jb) != 0) {
         return 1;
     }
@@ -298,7 +300,7 @@ static int __attribute__((noinline)) state_save(Snapshot *s) {
 }
 
 static Snapshot *sLoading;
-#if !defined(_WIN32) && !defined(__APPLE__)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(BT3_ANDROID)
 static ucontext_t sLoaderCtx;
 #endif
 
@@ -310,7 +312,7 @@ static void loader(void) {
     }
     Port_PadPlaySeek(s->padPos);
     s->loaded = 1;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(BT3_ANDROID)
     _longjmp(s->jb, 1);
 #elif defined(_WIN32)
     __builtin_longjmp(s->jb, 1);
@@ -328,7 +330,7 @@ static void state_load(Snapshot *s) {
     }
     roll_forget();
     sLoading = s;
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || defined(BT3_ANDROID)
     Port_CallOnStack(loader, stack + (1 << 20) - 64); /* (does not come back: the loader continues at the save) */
 #else
     getcontext(&sLoaderCtx);
@@ -371,7 +373,7 @@ static uint64_t parts_hash(void) {
  * A read() into a read-only page does not fault, it fails: whatever lets the system write file data straight
  * into the game's memory calls Port_StateTouch first.
  * ------------------------------------------------------------------------------------------------------------- */
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(BT3_ANDROID)
 #define PG 16384u /* the page size of Apple Silicon: what mprotect works in */
 #else
 #define PG 4096u
@@ -401,7 +403,7 @@ static uint32_t sRollId;
 static int tracked_part(const uint8_t *p) {
     int t;
     for (t = 0; t < sTracks; t++) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(BT3_ANDROID)
         if (p >= sTrack[t].base && p < sTrack[t].base + PG) { /* (the heap starts inside its first tracked page) */
 #else
         if (p == sTrack[t].base) {
@@ -514,7 +516,7 @@ static void track_start(void) {
         regions_init();
     }
     Port_HeapRegion(&heap, &heapSize);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(BT3_ANDROID)
     /* the heap starts inside a 16 KB page (0x003BE000); the mapping starts on that page, and so does the tracking */
     heapSize += (uint32_t)((uintptr_t)heap & (PG - 1));
     heap -= (uintptr_t)heap & (PG - 1);
