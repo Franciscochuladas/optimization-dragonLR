@@ -2704,6 +2704,17 @@ int GsGpu_Init(void) {
     }
     gsWhite = sb->whiteTex();
     gsFxOff = (unsigned)(getenv("BT3_FX_OFF") != NULL ? atoi(getenv("BT3_FX_OFF")) : Port_Setting("fx_off", 0)) & 255;
+    /* Launcher reduction presets progressively disable optional renderer filter categories.
+       This is not a global particle-emitter throttle. */
+    if (getenv("BT3_FX_OFF") == NULL) {
+        int reduction = Port_Setting("fx_reduction", 100);
+        if (reduction < 0) reduction = 0;
+        if (reduction > 100) reduction = 100;
+        if (reduction <= 0) gsFxOff |= 0x7F;
+        else if (reduction <= 25) gsFxOff |= 0x7C;
+        else if (reduction <= 50) gsFxOff |= 0x38;
+        else if (reduction <= 75) gsFxOff |= 0x10;
+    }
     gsGlowPercent = getenv("BT3_GLOW") != NULL ? atoi(getenv("BT3_GLOW")) : Port_Setting("glow", GLOW_DEFAULT);
     /* (one strength for both until 2026-10-21: a saved "glow" is the glare's too until it has its own) */
     gsGlarePercent = getenv("BT3_GLARE") != NULL ? atoi(getenv("BT3_GLARE")) : Port_Setting("glare", gsGlowPercent);
