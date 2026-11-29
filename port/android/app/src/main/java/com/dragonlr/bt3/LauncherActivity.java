@@ -455,24 +455,24 @@ public class LauncherActivity extends Activity {
         android.os.Debug.MemoryInfo processMemory = new android.os.Debug.MemoryInfo();
         android.os.Debug.getMemoryInfo(processMemory);
         Runtime runtime = Runtime.getRuntime();
-        return "=== ESTADO DEL DISPOSITIVO ===\\n"
+        return "=== ESTADO DEL DISPOSITIVO ===\n"
                 + "RAM disponible: " + String.format(java.util.Locale.getDefault(), "%.2f GB", memory.availMem / 1073741824.0)
-                + "\\nRAM total: " + String.format(java.util.Locale.getDefault(), "%.2f GB", memory.totalMem / 1073741824.0)
-                + "\\nMemoria PSS de la app: " + processMemory.getTotalPss() / 1024 + " MB"
-                + "\\nHeap usado por Java: " + (runtime.totalMemory() - runtime.freeMemory()) / 1048576 + " MB"
-                + "\\nHeap máximo de Java: " + runtime.maxMemory() / 1048576 + " MB"
-                + "\\n\\nFPS: sin telemetría conectada al renderizador nativo."
-                + "\\nVelocidad del juego: sin telemetría conectada al motor."
-                + "\\n\\nLos registros de sesión, errores y salida nativa están en Historial.";
+                + "\nRAM total: " + String.format(java.util.Locale.getDefault(), "%.2f GB", memory.totalMem / 1073741824.0)
+                + "\nMemoria PSS de la app: " + processMemory.getTotalPss() / 1024 + " MB"
+                + "\nHeap usado por Java: " + (runtime.totalMemory() - runtime.freeMemory()) / 1048576 + " MB"
+                + "\nHeap máximo de Java: " + runtime.maxMemory() / 1048576 + " MB"
+                + "\n\nFPS: sin telemetría conectada al renderizador nativo."
+                + "\nVelocidad del juego: sin telemetría conectada al motor."
+                + "\n\nLos registros de sesión, errores y salida nativa están en Historial.";
     }
 
     private void showDiagnosticReport() {
         new AlertDialog.Builder(this)
                 .setTitle("DIAGNOSTICO DEL JUEGO")
-                .setMessage(DiagnosticsManager.deviceInfo(this) + "\\n" + buildDebugReport())
+                .setMessage(DiagnosticsManager.deviceInfo(this) + "\n" + buildDebugReport())
                 .setPositiveButton("COPIAR INFORME", (dialog, which) ->
                         copyText("Informe de diagnóstico", DiagnosticsManager.deviceInfo(this)
-                                + "\\n" + buildDebugReport()))
+                                + "\n" + buildDebugReport()))
                 .setNegativeButton("CERRAR", null)
                 .show();
     }
