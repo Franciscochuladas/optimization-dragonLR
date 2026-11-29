@@ -25,6 +25,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -34,6 +35,10 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 
 public class LauncherActivity extends Activity {
     static {
@@ -623,8 +628,17 @@ public class LauncherActivity extends Activity {
                 && "Biblioteca".contentEquals(option.getText())) {
             showSidePanel(2);
         } else if (menuScreen == 1
+                && "Opciones".contentEquals(option.getText())) {
+            transitionToSettingsMenu();
+        } else if (menuScreen == 1
                 && "Avanzado".contentEquals(option.getText())) {
             transitionToAdvancedMenu();
+        } else if (menuScreen == 4) {
+            if ("Resolución".contentEquals(option.getText())) showSettingsPanel(1);
+            else if ("Sonido".contentEquals(option.getText())) showSettingsPanel(2);
+            else if ("Controles".contentEquals(option.getText())) showSettingsPanel(3);
+            else if ("Rendimiento".contentEquals(option.getText())) showSettingsPanel(4);
+            else if ("Idioma".contentEquals(option.getText())) showSettingsPanel(5);
         } else if (menuScreen == 3) {
             if ("Info".contentEquals(option.getText())) showSidePanel(3);
             else if ("Debug".contentEquals(option.getText())) showSidePanel(4);
@@ -697,7 +711,7 @@ public class LauncherActivity extends Activity {
                 .alpha(0f)
                 .setDuration(TRANSITION_OUT_DURATION)
                 .withEndAction(() -> {
-                    if (menuScreen == 2 || menuScreen == 3) {
+                    if (menuScreen == 2 || menuScreen == 3 || menuScreen == 4) {
                         showBudokaiTenkaichi3Menu();
                     } else {
                         showMainMenu();
