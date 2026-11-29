@@ -1,6 +1,6 @@
 // The Android app's native part (libmain.so).
-//   1. The first time: asks for the player's own disc image and unpacks the game's data from it (port/setup/native.cpp)
-//      into Android/data/com.dragonlr.bt3/files/gamedata.
+//   1. The launcher imports the player's own disc image and unpacks it once (port/setup/native.cpp)
+//      into Android/data/com.dragonlr.bt3/files/gamedata/iso n before it appears in the library.
 //   2. Reserves the game's 4 GB window, loads the game (libbt3.so) 0x20000000 into it and runs it
 //      (port/src/plat_mem.c, "Android").
 //   3. Feeds the on-screen buttons (GameActivity.java) to the game as a controller.
