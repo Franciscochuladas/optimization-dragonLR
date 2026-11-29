@@ -18,7 +18,13 @@ public class LauncherActivity extends Activity {
     private static final int NORMAL_COLOR = Color.WHITE;
     private static final int HIGHLIGHT_COLOR = Color.rgb(255, 207, 80);
     private static final int DISABLED_COLOR = Color.rgb(195, 195, 195);
+    private static final long TRANSITION_OUT_DURATION = 220;
+    private static final long TRANSITION_IN_DURATION = 260;
+
     private TextView highlightedOption;
+    private LinearLayout currentMenuRoot;
+    private boolean transitioning;
+    private int menuScreen = 0;
 
     private void applyImmersiveMode() {
         Window window = getWindow();
@@ -56,67 +62,89 @@ public class LauncherActivity extends Activity {
         return option;
     }
 
-    private void updateHighlight(LinearLayout root, float x, float y) {
-        TextView target = null;
+    private LinearLayout createMenuRoot() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_VERTICAL);
+        root.setBackgroundColor(Color.BLACK);
+        root.setPadding(dp(38), 0, dp(20), 0);
+        attachMenuInput(root);
+        return root;
+    }
+
+    private void addMenuOption(LinearLayout root, String label, boolean enabled) {
+        TextView option = createMenuOption(label);
+        option.setEnabled(enabled);
+        option.setFocusable(enabled);
+        if (!enabled) option.setTextColor(DISABLED_COLOR);
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (root.getChildCount() > 0) params.topMargin = dp(5);
+        root.addView(option, params);
+    }
+
+    private void showMainMenu() {
+        LinearLayout root = createMenuRoot();
+        addMenuOption(root, "Budokai Tenkaichi 3", true);
+        addMenuOption(root, "Budokai 3 HD (Beta)", false);
+        currentMenuRoot = root;
+        setContentView(root);
+        applyImmersiveMode();
+    }
+
+    private void showBudokaiTenkaichi3Menu() {
+        LinearLayout root = createMenuRoot();
+        addMenuOption(root, "Jugar", true);
+        addMenuOption(root, "Mods", true);
+        addMenuOption(root, "Opciones", true);
+        addMenuOption(root, "Avanzado", true);
+        addMenuOption(root, "Registro de actualización", true);
+        currentMenuRoot = root;
+        menuScreen = 1;
+        setContentView(root);
+        applyImmersiveMode();
+    }
+
+    private TextView findOptionAt(LinearLayout root, float x, float y) {
         for (int i = 0; i < root.getChildCount(); i++) {
             View child = root.getChildAt(i);
             if (!(child instanceof TextView) || !child.isEnabled()) continue;
             Rect bounds = new Rect();
             child.getHitRect(bounds);
-            if (bounds.contains((int) x, (int) y)) {
-                target = (TextView) child;
-                break;
-            }
+            if (bounds.contains((int) x, (int) y)) return (TextView) child;
         }
+        return null;
+    }
 
+    private void updateHighlight(LinearLayout root, float x, float y) {
+        TextView target = findOptionAt(root, x, y);
         if (highlightedOption == target) return;
         clearHighlight();
         highlightedOption = target;
         if (highlightedOption != null) {
             highlightedOption.setTextColor(HIGHLIGHT_COLOR);
             highlightedOption.setShadowLayer(dp(10.25f), 0, 0, Color.rgb(255, 183, 35));
-            highlightedOption.animate().scaleX(1.025f).scaleY(1.025f).setDuration(110).start();
+            highlightedOption.animate().scaleX(1.025f).scaleY(1.025f)
+                    .setDuration(110).start();
         }
     }
 
     private void clearHighlight() {
         if (highlightedOption != null) {
-            highlightedOption.setTextColor(NORMAL_COLOR);
+            highlightedOption.setTextColor(menuScreen == 0
+                    && !highlightedOption.isEnabled() ? DISABLED_COLOR : NORMAL_COLOR);
             highlightedOption.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
-            highlightedOption.animate().scaleX(1.0f).scaleY(1.0f).setDuration(110).start();
+            highlightedOption.animate().scaleX(1.0f).scaleY(1.0f)
+                    .setDuration(110).start();
             highlightedOption = null;
         }
     }
 
-    private int dp(float value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-        applyImmersiveMode();
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
-        root.setPadding(dp(38), 0, dp(20), 0);
-
-        TextView bt3 = createMenuOption("Budokai Tenkaichi 3");
-        TextView bt3hd = createMenuOption("Budokai 3 HD (Beta)");
-        bt3hd.setEnabled(false);
-        bt3hd.setFocusable(false);
-        bt3hd.setTextColor(DISABLED_COLOR);
-        root.addView(bt3, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams secondParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        secondParams.topMargin = dp(5);
-        root.addView(bt3hd, secondParams);
-
+    private void attachMenuInput(LinearLayout root) {
         root.setOnTouchListener((view, event) -> {
+            if (transitioning) return true;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                 case MotionEvent.ACTION_MOVE:
@@ -124,6 +152,10 @@ public class LauncherActivity extends Activity {
                     updateHighlight(root, event.getX(), event.getY());
                     return true;
                 case MotionEvent.ACTION_UP:
+                    TextView selected = findOptionAt(root, event.getX(), event.getY());
+                    clearHighlight();
+                    if (selected != null) onOptionSelected(selected);
+                    return true;
                 case MotionEvent.ACTION_CANCEL:
                     clearHighlight();
                     return true;
@@ -132,6 +164,7 @@ public class LauncherActivity extends Activity {
             }
         });
         root.setOnHoverListener((view, event) -> {
+            if (transitioning) return true;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_HOVER_ENTER:
                 case MotionEvent.ACTION_HOVER_MOVE:
@@ -144,9 +177,51 @@ public class LauncherActivity extends Activity {
                     return false;
             }
         });
+    }
 
-        setContentView(root);
+    private void onOptionSelected(TextView option) {
+        if (menuScreen == 0
+                && "Budokai Tenkaichi 3".contentEquals(option.getText())) {
+            transitionToBudokaiTenkaichi3Menu();
+        }
+        // The five game-menu destinations will be connected as their screens are defined.
+    }
+
+    private void transitionToBudokaiTenkaichi3Menu() {
+        if (transitioning || currentMenuRoot == null) return;
+        transitioning = true;
+        clearHighlight();
+
+        LinearLayout outgoingRoot = currentMenuRoot;
+        outgoingRoot.animate()
+                .translationX(-dp(70))
+                .alpha(0f)
+                .setDuration(TRANSITION_OUT_DURATION)
+                .withEndAction(() -> {
+                    showBudokaiTenkaichi3Menu();
+                    LinearLayout incomingRoot = currentMenuRoot;
+                    incomingRoot.setTranslationX(dp(70));
+                    incomingRoot.setAlpha(0f);
+                    incomingRoot.animate()
+                            .translationX(0f)
+                            .alpha(1f)
+                            .setDuration(TRANSITION_IN_DURATION)
+                            .withEndAction(() -> transitioning = false)
+                            .start();
+                })
+                .start();
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         applyImmersiveMode();
+        showMainMenu();
     }
 
     @Override
