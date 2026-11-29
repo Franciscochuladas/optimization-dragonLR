@@ -455,7 +455,8 @@ public class LauncherActivity extends Activity {
             Toast.makeText(this, "No se pudo leer el registro.", Toast.LENGTH_LONG).show();
         }
     }
-\n    private void hideSidePanel(Runnable after) {
+
+    private void hideSidePanel(Runnable after) {
         if (activeSidePanel == null) {
             if (after != null) after.run();
             return;
