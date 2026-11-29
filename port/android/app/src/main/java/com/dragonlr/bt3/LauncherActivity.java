@@ -594,47 +594,53 @@ public class LauncherActivity extends Activity {
     }
 
     private void importIso(Uri uri) {
-        File base = getExternalFilesDir(null);
-        if (base == null) {
-            Toast.makeText(this, "Android no pudo acceder al almacenamiento de la aplicación.", Toast.LENGTH_LONG).show();
-            return;
-        }
-        File library = new File(base, "library");
-        if (!library.exists() && !library.mkdirs()) {
-            Toast.makeText(this, "No se pudo crear la biblioteca.", Toast.LENGTH_LONG).show();
-            return;
-        }
-        String originalName = displayName(uri);
-        String safeName = originalName.replaceAll("[^A-Za-z0-9._-]", "_");
-        if (!safeName.toLowerCase().endsWith(".iso")) safeName += ".iso";
-        File destination = new File(library, System.currentTimeMillis() + "_" + safeName);
-        try (InputStream input = getContentResolver().openInputStream(uri);
-             FileOutputStream output = new FileOutputStream(destination)) {
-            if (input == null) throw new java.io.IOException("No se pudo abrir el archivo.");
-            byte[] buffer = new byte[1024 * 1024];
-            int count;
-            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-            output.getFD().sync();
+        final String originalName = displayName(uri);
+        Toast.makeText(this, "Copiando ISO a la biblioteca...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            File base = getExternalFilesDir(null);
+            File destination = null;
+            try {
+                if (base == null) throw new java.io.IOException("No se pudo acceder al almacenamiento de la aplicación.");
+                File library = new File(base, "library");
+                if (!library.exists() && !library.mkdirs()) {
+                    throw new java.io.IOException("No se pudo crear la biblioteca.");
+                }
+                String safeName = originalName.replaceAll("[^A-Za-z0-9._-]", "_");
+                if (!safeName.toLowerCase().endsWith(".iso")) safeName += ".iso";
+                destination = new File(library, System.currentTimeMillis() + "_" + safeName);
+                try (InputStream input = getContentResolver().openInputStream(uri);
+                     FileOutputStream output = new FileOutputStream(destination)) {
+                    if (input == null) throw new java.io.IOException("No se pudo abrir el archivo.");
+                    byte[] buffer = new byte[1024 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    output.getFD().sync();
+                }
 
-            JSONArray entries = readLibrary();
-            String folder = nextInstallFolder(entries);
-            JSONObject entry = new JSONObject();
-            entry.put("name", originalName);
-            entry.put("path", destination.getAbsolutePath());
-            entry.put("folder", folder);
-            entries.put(entry);
-            libraryPrefs().edit()
-                    .putString(PREF_LIBRARY_JSON, entries.toString())
-                    .putString(PREF_SELECTED_FOLDER, folder)
-                    .apply();
-            Toast.makeText(this, "ISO añadida. Se comprobará su versión al iniciar el juego.", Toast.LENGTH_LONG).show();
-            if (activePanel != 0) refreshLibraryPanel();
-        } catch (Exception error) {
-            destination.delete();
-            Toast.makeText(this, "No se pudo importar la ISO: " + error.getMessage(), Toast.LENGTH_LONG).show();
-        }
+                JSONArray entries = readLibrary();
+                String folder = nextInstallFolder(entries);
+                JSONObject entry = new JSONObject();
+                entry.put("name", originalName);
+                entry.put("path", destination.getAbsolutePath());
+                entry.put("folder", folder);
+                entries.put(entry);
+                libraryPrefs().edit()
+                        .putString(PREF_LIBRARY_JSON, entries.toString())
+                        .putString(PREF_SELECTED_FOLDER, folder)
+                        .apply();
+
+                runOnUiThread(() -> {
+                    Toast.makeText(this, "ISO añadida. Se comprobará que sea la versión USA al iniciar.", Toast.LENGTH_LONG).show();
+                    if (activePanel != 0) refreshLibraryPanel();
+                });
+            } catch (Exception error) {
+                if (destination != null) destination.delete();
+                final String message = error.getMessage() != null ? error.getMessage() : "error de lectura";
+                runOnUiThread(() -> Toast.makeText(this,
+                        "No se pudo importar la ISO: " + message, Toast.LENGTH_LONG).show());
+            }
+        }, "DragonLR-ISO-Import").start();
     }
-
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
