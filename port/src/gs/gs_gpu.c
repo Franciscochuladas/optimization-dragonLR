@@ -1133,7 +1133,7 @@ static void vk_frame_end(void) {
     int cur = -1, best = -1, bound = -1, i;
     bool acquired;
     uint64_t sEndT[5];
-    int lastPipe = -1, lastUni = -1, lastSampler = -1, haveFu = 0, haveScissor = 0, pipe, split; /* what the pass has set (the replay loop) */
+    int lastPipe = -1, lastUni = -1, lastSampler = -1, haveFu = 0, haveScissor = 0, haveDateSampler = 0, pipe, split; /* what the pass has set (the replay loop) */
     SDL_GPUTexture *lastTex = NULL;
     struct { int32_t mode[4]; float misc[4]; float rect[4]; float orig[4]; float extra[4]; } lastFu;
     int lastScissor[4];
@@ -1658,19 +1658,12 @@ static void vk_frame_end(void) {
                 dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
                 gsTargets[d->target].cleared = 1;
                 pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
-                {
-                    SDL_GPUTextureSamplerBinding dateBinding;
-                    dateBinding.texture = sDateCopy;
-                    dateBinding.sampler = sSamplers[6];
-                    SDL_BindGPUFragmentSamplers(pass, 1, &dateBinding, 1);
-                    stat[8]++;
-                }
                 if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
                 cur = d->target;
                 bound = -1;
                 lastPipe = lastUni = lastSampler = -1;
                 lastTex = NULL;
-                haveFu = haveScissor = 0;
+                haveFu = haveScissor = haveDateSampler = 0;
                 lastBlend = -1.0f;
                 continue;
             }
@@ -1707,19 +1700,12 @@ static void vk_frame_end(void) {
             gsTargets[d->target].cleared = 1;
             cts[0] = ct;
             pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
-            {
-                SDL_GPUTextureSamplerBinding dateBinding;
-                dateBinding.texture = sDateCopy;
-                dateBinding.sampler = sSamplers[6];
-                SDL_BindGPUFragmentSamplers(pass, 1, &dateBinding, 1);
-                stat[8]++;
-            }
             if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
             cur = d->target;
             bound = -1;
             lastPipe = lastUni = lastSampler = -1; /* a new pass: everything is set again */
             lastTex = NULL;
-            haveFu = haveScissor = 0;
+            haveFu = haveScissor = haveDateSampler = 0;
             lastBlend = -1.0f;
         }
         if (bound != (d->vu != 0)) {
@@ -1759,6 +1745,14 @@ static void vk_frame_end(void) {
             SDL_BindGPUGraphicsPipeline(pass, sPipes[pipe].p);
             stat[2]++;
             lastPipe = pipe;
+        }
+        if (!haveDateSampler) {
+            SDL_GPUTextureSamplerBinding dateBinding;
+            dateBinding.texture = sDateCopy;
+            dateBinding.sampler = sSamplers[6];
+            SDL_BindGPUFragmentSamplers(pass, 1, &dateBinding, 1);
+            stat[8]++;
+            haveDateSampler = 1;
         }
         if ((SDL_GPUTexture *)(uintptr_t)d->tex != lastTex || (int)d->sampler != lastSampler) {
             SDL_GPUTextureSamplerBinding one;
