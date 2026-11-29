@@ -398,7 +398,7 @@ static uint32_t *toon_sharpen(const uint32_t *px, uint32_t w, uint32_t h, int sh
    same. (By the hash alone two different tables were one: the object glow's table and the glare's ramp, which differ
    only in alpha, came out the same with teen Gohan's third costume on Namek, and the glow of the fighters was drawn
    through the glare's ramp, every pixel of the stage as if it glowed: a white picture, seen by a player.) */
-static struct { uint32_t hash, last; GsTex tex; } sCluts[MAX_CLUTS];
+static struct { uint32_t hash, last, cbp, gen0, gen1; GsTex tex; } sCluts[MAX_CLUTS];
 static uint32_t sClutPx[MAX_CLUTS][256]; /* (apart: the slots the lookup goes through stay together) */
 
 static uint32_t tex_bucket(uint64_t t0, uint64_t texa, uint32_t gen) {
@@ -1033,9 +1033,21 @@ static GsTex texture_get(int ctx) {
 /* A 256-colour table at `cbp` (32-bit, the GS's index order undone) as a 256 x 1 texture; alpha as stored. */
 static GsTex clut_texture(uint32_t cbp) {
     uint32_t px[256], hash = 2166136261u, i;
+    uint32_t gen0 = gGsPageGen[(cbp / 32) & 511], gen1 = gGsPageGen[(cbp / 32 + 1) & 511];
     GsTex tex;
     uint32_t *upload;
     int k, old = 0;
+
+    /* The palette texture is requested repeatedly while its GS memory stays unchanged. Avoid
+       rereading and hashing all 256 entries in that common case. The two page generations
+       cover a palette that straddles an 8 KB page boundary, matching clut_hash()'s rule. */
+    for (k = 0; k < MAX_CLUTS; k++) {
+        if (sCluts[k].tex != 0 && sCluts[k].cbp == cbp &&
+            sCluts[k].gen0 == gen0 && sCluts[k].gen1 == gen1) {
+            sCluts[k].last = gGsFrame;
+            return sCluts[k].tex;
+        }
+    }
 
     for (i = 0; i < 256; i++) {
         uint32_t n = (i & 0xE7) | ((i & 8) << 1) | ((i & 0x10) >> 1);
@@ -1044,6 +1056,9 @@ static GsTex clut_texture(uint32_t cbp) {
     }
     for (k = 0; k < MAX_CLUTS; k++) {
         if (sCluts[k].tex != 0 && sCluts[k].hash == hash && memcmp(sClutPx[k], px, sizeof(px)) == 0) {
+            sCluts[k].cbp = cbp;
+            sCluts[k].gen0 = gen0;
+            sCluts[k].gen1 = gen1;
             sCluts[k].last = gGsFrame;
             return sCluts[k].tex;
         }
@@ -1067,6 +1082,9 @@ static GsTex clut_texture(uint32_t cbp) {
     sBackend->texUpload(tex, 0, 256, 1, GS_TEXFMT_RGBA8, upload, sizeof(px));
     sCluts[old].tex = tex;
     sCluts[old].hash = hash;
+    sCluts[old].cbp = cbp;
+    sCluts[old].gen0 = gen0;
+    sCluts[old].gen1 = gen1;
     memcpy(sClutPx[old], px, sizeof(px));
     sCluts[old].last = gGsFrame;
     return tex;
