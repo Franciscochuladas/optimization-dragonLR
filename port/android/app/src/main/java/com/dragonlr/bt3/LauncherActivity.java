@@ -12,6 +12,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -23,7 +24,8 @@ public class LauncherActivity extends Activity {
     private static final long TRANSITION_IN_DURATION = 260;
 
     private TextView highlightedOption;
-    private LinearLayout currentMenuRoot;
+    private FrameLayout currentMenuRoot;
+    private LinearLayout currentMenuColumn;
     private Typeface launcherTypeface;
     private boolean transitioning;
     private int menuScreen = 0;
@@ -63,18 +65,48 @@ public class LauncherActivity extends Activity {
         return option;
     }
 
-    private LinearLayout createMenuRoot() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
-        root.setClickable(true);
-        root.setPadding(dp(38), 0, dp(20), 0);
-        attachMenuInput(root);
-        return root;
+    private FrameLayout createMenuRoot(boolean showBack) {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Color.BLACK);
+
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.CENTER_VERTICAL);
+        column.setPadding(dp(38), 0, dp(20), 0);
+        FrameLayout.LayoutParams columnParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.START | Gravity.CENTER_VERTICAL);
+        frame.addView(column, columnParams);
+        currentMenuColumn = column;
+        attachMenuInput(column);
+
+        if (showBack) {
+            TextView back = new TextView(this);
+            back.setText("‹  VOLVER");
+            back.setTextColor(Color.WHITE);
+            back.setTextSize(13);
+            back.setTypeface(launcherTypeface);
+            back.setLetterSpacing(0.025f);
+            back.setGravity(Gravity.CENTER);
+            back.setPadding(dp(10), dp(5), dp(14), dp(5));
+            back.setMinHeight(dp(38));
+            back.setBackgroundColor(Color.TRANSPARENT);
+            back.setClickable(true);
+            back.setFocusable(true);
+            back.setOnClickListener(v -> navigateBack());
+            FrameLayout.LayoutParams backParams = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.START);
+            backParams.leftMargin = dp(12);
+            backParams.topMargin = dp(8);
+            frame.addView(back, backParams);
+        }
+        return frame;
     }
 
-    private void addMenuOption(LinearLayout root, String label, boolean enabled) {
+    private void addMenuOption(LinearLayout column, String label, boolean enabled) {
         TextView option = createMenuOption(label);
         option.setEnabled(enabled);
         option.setFocusable(enabled);
@@ -83,35 +115,36 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        if (root.getChildCount() > 0) params.topMargin = dp(1);
-        root.addView(option, params);
+        if (column.getChildCount() > 0) params.topMargin = dp(1);
+        column.addView(option, params);
     }
 
     private void showMainMenu() {
-        LinearLayout root = createMenuRoot();
-        addMenuOption(root, "Budokai Tenkaichi 3", true);
-        addMenuOption(root, "Budokai 3 HD (Beta)", false);
+        FrameLayout root = createMenuRoot(false);
+        addMenuOption(currentMenuColumn, "Budokai Tenkaichi 3", true);
+        addMenuOption(currentMenuColumn, "Budokai 3 HD (Beta)", false);
         currentMenuRoot = root;
+        menuScreen = 0;
         setContentView(root);
         applyImmersiveMode();
     }
 
     private void showBudokaiTenkaichi3Menu() {
-        LinearLayout root = createMenuRoot();
-        addMenuOption(root, "Jugar", true);
-        addMenuOption(root, "Mods", true);
-        addMenuOption(root, "Opciones", true);
-        addMenuOption(root, "Avanzado", true);
-        addMenuOption(root, "Registro de actualización", true);
+        FrameLayout root = createMenuRoot(true);
+        addMenuOption(currentMenuColumn, "Jugar", true);
+        addMenuOption(currentMenuColumn, "Mods", true);
+        addMenuOption(currentMenuColumn, "Opciones", true);
+        addMenuOption(currentMenuColumn, "Avanzado", true);
+        addMenuOption(currentMenuColumn, "Registro de actualización", true);
         currentMenuRoot = root;
         menuScreen = 1;
         setContentView(root);
         applyImmersiveMode();
     }
 
-    private TextView findOptionAt(LinearLayout root, float x, float y) {
-        for (int i = 0; i < root.getChildCount(); i++) {
-            View child = root.getChildAt(i);
+    private TextView findOptionAt(LinearLayout column, float x, float y) {
+        for (int i = 0; i < column.getChildCount(); i++) {
+            View child = column.getChildAt(i);
             if (!(child instanceof TextView) || !child.isEnabled()) continue;
             Rect bounds = new Rect();
             child.getHitRect(bounds);
@@ -120,8 +153,8 @@ public class LauncherActivity extends Activity {
         return null;
     }
 
-    private void updateHighlight(LinearLayout root, float x, float y) {
-        TextView target = findOptionAt(root, x, y);
+    private void updateHighlight(LinearLayout column, float x, float y) {
+        TextView target = findOptionAt(column, x, y);
         if (highlightedOption == target) return;
         clearHighlight();
         highlightedOption = target;
@@ -144,17 +177,17 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private void attachMenuInput(LinearLayout root) {
-        root.setOnTouchListener((view, event) -> {
+    private void attachMenuInput(LinearLayout column) {
+        column.setOnTouchListener((view, event) -> {
             if (transitioning) return true;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                 case MotionEvent.ACTION_MOVE:
                 case MotionEvent.ACTION_POINTER_DOWN:
-                    updateHighlight(root, event.getX(), event.getY());
+                    updateHighlight(column, event.getX(), event.getY());
                     return true;
                 case MotionEvent.ACTION_UP:
-                    TextView selected = findOptionAt(root, event.getX(), event.getY());
+                    TextView selected = findOptionAt(column, event.getX(), event.getY());
                     clearHighlight();
                     if (selected != null) onOptionSelected(selected);
                     return true;
@@ -165,12 +198,12 @@ public class LauncherActivity extends Activity {
                     return true;
             }
         });
-        root.setOnHoverListener((view, event) -> {
+        column.setOnHoverListener((view, event) -> {
             if (transitioning) return true;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_HOVER_ENTER:
                 case MotionEvent.ACTION_HOVER_MOVE:
-                    updateHighlight(root, event.getX(), event.getY());
+                    updateHighlight(column, event.getX(), event.getY());
                     return true;
                 case MotionEvent.ACTION_HOVER_EXIT:
                     clearHighlight();
@@ -194,14 +227,14 @@ public class LauncherActivity extends Activity {
         transitioning = true;
         clearHighlight();
 
-        LinearLayout outgoingRoot = currentMenuRoot;
+        FrameLayout outgoingRoot = currentMenuRoot;
         outgoingRoot.animate()
                 .translationX(-dp(70))
                 .alpha(0f)
                 .setDuration(TRANSITION_OUT_DURATION)
                 .withEndAction(() -> {
                     showBudokaiTenkaichi3Menu();
-                    LinearLayout incomingRoot = currentMenuRoot;
+                    FrameLayout incomingRoot = currentMenuRoot;
                     incomingRoot.setTranslationX(dp(70));
                     incomingRoot.setAlpha(0f);
                     incomingRoot.animate()
@@ -212,6 +245,39 @@ public class LauncherActivity extends Activity {
                             .start();
                 })
                 .start();
+    }
+
+    private void navigateBack() {
+        if (transitioning || menuScreen == 0 || currentMenuRoot == null) return;
+        transitioning = true;
+        clearHighlight();
+
+        FrameLayout outgoingRoot = currentMenuRoot;
+        outgoingRoot.animate()
+                .translationX(dp(70))
+                .alpha(0f)
+                .setDuration(TRANSITION_OUT_DURATION)
+                .withEndAction(() -> {
+                    showMainMenu();
+                    FrameLayout incomingRoot = currentMenuRoot;
+                    incomingRoot.setTranslationX(-dp(70));
+                    incomingRoot.setAlpha(0f);
+                    incomingRoot.animate()
+                            .translationX(0f)
+                            .alpha(1f)
+                            .setDuration(TRANSITION_IN_DURATION)
+                            .withEndAction(() -> transitioning = false)
+                            .start();
+                })
+                .start();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!transitioning && menuScreen > 0) {
+            navigateBack();
+        }
+        // On the first launcher screen, keep the app open instead of exiting.
     }
 
     private int dp(float value) {
