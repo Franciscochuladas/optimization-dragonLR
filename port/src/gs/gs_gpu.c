@@ -2054,10 +2054,10 @@ static void vk_frame_end(void) {
         submitNs = gpu_now() - submitT0;
         { extern void Port_LagMark(int what); Port_LagMark('S'); }
     }
-    if (apiLog) {
+    if (apiLog && gGsFrame % 30 == 0) {
         static const char *apiNames[8] = {"pipeline", "sampler", "vu-uniform", "fu-uniform", "draw", "dynamic", "vertex-buffer", "render-pass"};
         int k;
-        fprintf(stderr, "vk-api: sampled 1/64; submit %.2f ms", (double)submitNs / 1e6);
+        fprintf(stderr, "vk-api: frame %u sampled 1/64; submit %.2f ms", gGsFrame, (double)submitNs / 1e6);
         for (k = 0; k < 8; k++) {
             fprintf(stderr, "; %s %u calls/%u samples ~%.2f ms", apiNames[k], apiCount[k], apiSamples[k],
                     (double)apiNs[k] * 64.0 / 1e6);
