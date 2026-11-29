@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -29,6 +30,8 @@ public class LauncherActivity extends Activity {
     private Typeface launcherTypeface;
     private boolean transitioning;
     private int menuScreen = 0;
+    private int activePanel = 0;
+    private FrameLayout activeSidePanel;
 
     private void applyImmersiveMode() {
         Window window = getWindow();
@@ -148,8 +151,147 @@ public class LauncherActivity extends Activity {
         addMenuOption(currentMenuColumn, "Biblioteca", true);
         currentMenuRoot = root;
         menuScreen = 2;
+        activePanel = 0;
+        activeSidePanel = null;
         setContentView(root);
         applyImmersiveMode();
+    }
+
+    private GradientDrawable panelBackground(int color, float radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        drawable.setStroke(dp(1), Color.argb(105, 255, 255, 255));
+        return drawable;
+    }
+
+    private TextView createPanelText(String value, int size, int color) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextColor(color);
+        text.setTextSize(size);
+        text.setTypeface(launcherTypeface);
+        text.setLetterSpacing(0.025f);
+        text.setGravity(Gravity.CENTER_VERTICAL);
+        return text;
+    }
+
+    private void addPanelAction(LinearLayout content, String label, boolean enabled) {
+        TextView action = createPanelText(label, 15, enabled ? NORMAL_COLOR : DISABLED_COLOR);
+        action.setPadding(dp(16), dp(8), dp(16), dp(8));
+        action.setMinHeight(dp(48));
+        action.setBackground(panelBackground(
+                enabled ? Color.argb(48, 255, 255, 255) : Color.argb(22, 255, 255, 255), 8));
+        action.setEnabled(enabled);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(10);
+        content.addView(action, params);
+        if (enabled) {
+            action.setOnClickListener(v -> android.widget.Toast.makeText(this,
+                    "Esta función se conectará en la siguiente etapa.",
+                    android.widget.Toast.LENGTH_SHORT).show());
+        }
+    }
+
+    private void showSidePanel(int panel) {
+        if (transitioning || menuScreen != 2 || panel < 1 || panel > 2) return;
+        if (activePanel == panel && activeSidePanel != null) return;
+        if (activeSidePanel != null) {
+            activeSidePanel.animate().cancel();
+            currentMenuRoot.removeView(activeSidePanel);
+        }
+
+        activePanel = panel;
+        FrameLayout panelRoot = new FrameLayout(this);
+        panelRoot.setBackground(panelBackground(Color.argb(226, 8, 10, 17), 16));
+        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.62f),
+                FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END);
+        panelParams.setMargins(0, dp(22), dp(22), dp(22));
+        panelRoot.setLayoutParams(panelParams);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.TOP);
+        content.setPadding(dp(26), dp(26), dp(26), dp(22));
+        panelRoot.addView(content, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        TextView title = createPanelText(panel == 1 ? "JUGAR" : "BIBLIOTECA", 23, HIGHLIGHT_COLOR);
+        content.addView(title, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+
+        TextView subtitle = createPanelText(
+                panel == 1
+                        ? "Inicia Budokai Tenkaichi 3 con la ISO seleccionada."
+                        : "Administra las imágenes ISO de tu biblioteca.",
+                12, Color.rgb(210, 210, 210));
+        subtitle.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        subtitle.setLetterSpacing(0.01f);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        subtitleParams.topMargin = dp(5);
+        content.addView(subtitle, subtitleParams);
+
+        if (panel == 1) {
+            addPanelAction(content, "JUGAR", true);
+            TextView note = createPanelText(
+                    "La partida utilizará la instalación que esté seleccionada en Biblioteca.",
+                    11, Color.LTGRAY);
+            note.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            noteParams.topMargin = dp(14);
+            content.addView(note, noteParams);
+        } else {
+            addPanelAction(content, "IMPORTAR ISO", true);
+            TextView section = createPanelText("ISO IMPORTADAS", 14, HIGHLIGHT_COLOR);
+            LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
+            sectionParams.topMargin = dp(18);
+            content.addView(section, sectionParams);
+
+            TextView empty = createPanelText("Todavía no hay ISO en la biblioteca.", 12, Color.LTGRAY);
+            empty.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(12), dp(18), dp(12), dp(18));
+            empty.setBackground(panelBackground(Color.argb(35, 255, 255, 255), 8));
+            content.addView(empty, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(76)));
+
+            TextView hint = createPanelText(
+                    "Las ISO compatibles (USA: SLUS-21678) aparecerán aquí para que puedas elegir cuál utilizar.",
+                    11, Color.LTGRAY);
+            hint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            hintParams.topMargin = dp(12);
+            content.addView(hint, hintParams);
+        }
+
+        currentMenuRoot.addView(panelRoot);
+        activeSidePanel = panelRoot;
+        panelRoot.setTranslationX(dp(90));
+        panelRoot.setAlpha(0f);
+        panelRoot.animate().translationX(0f).alpha(1f)
+                .setDuration(TRANSITION_IN_DURATION).start();
+    }
+
+    private void hideSidePanel(Runnable after) {
+        if (activeSidePanel == null) {
+            if (after != null) after.run();
+            return;
+        }
+        FrameLayout panel = activeSidePanel;
+        activeSidePanel = null;
+        activePanel = 0;
+        panel.animate().translationX(dp(90)).alpha(0f)
+                .setDuration(TRANSITION_OUT_DURATION)
+                .withEndAction(() -> {
+                    if (currentMenuRoot != null) currentMenuRoot.removeView(panel);
+                    if (after != null) after.run();
+                }).start();
     }
 
     private TextView findOptionAt(LinearLayout column, float x, float y) {
@@ -231,8 +373,13 @@ public class LauncherActivity extends Activity {
         } else if (menuScreen == 1
                 && "Empezar".contentEquals(option.getText())) {
             transitionToEmpezarMenu();
+        } else if (menuScreen == 2
+                && "Jugar".contentEquals(option.getText())) {
+            showSidePanel(1);
+        } else if (menuScreen == 2
+                && "Biblioteca".contentEquals(option.getText())) {
+            showSidePanel(2);
         }
-        // Jugar, Biblioteca and the other destinations will be connected as their screens are defined.
     }
 
     private void transitionToEmpezarMenu() {
@@ -287,6 +434,10 @@ public class LauncherActivity extends Activity {
 
     private void navigateBack() {
         if (transitioning || menuScreen == 0 || currentMenuRoot == null) return;
+        if (activeSidePanel != null) {
+            hideSidePanel(null);
+            return;
+        }
         transitioning = true;
         clearHighlight();
 
