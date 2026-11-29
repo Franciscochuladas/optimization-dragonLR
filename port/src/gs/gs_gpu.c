@@ -1217,6 +1217,9 @@ static void vk_frame_end(void) {
     int cur = -1, best = -1, bound = -1, i;
     bool acquired;
     uint64_t sEndT[5];
+    uint64_t uploadDetail[9] = {0}, uploadMark = 0;
+    uint32_t uploadBytes = 0;
+    int uploadItems = 0;
     int lastPipe = -1, lastUni = -1, lastSampler = -1, haveFu = 0, haveScissor = 0, haveDateSampler = 0, haveIndexBuffer = 0, pipe, split; /* what the pass has set (the replay loop) */
     SDL_GPUTexture *lastTex = NULL;
     struct { int32_t mode[4]; float misc[4]; float rect[4]; float orig[4]; float extra[4]; } lastFu;
@@ -1341,9 +1344,15 @@ static void vk_frame_end(void) {
         }
     }
     sEndT[0] = gpu_now();
+    uploadItems = sPendingCount;
+    uploadMark = gpu_now();
     cmd = SDL_AcquireGPUCommandBuffer(sDev);
+    uploadDetail[0] = gpu_now() - uploadMark;
+    uploadMark = gpu_now();
     /* uploads: this frame's vertices and the textures decoded for it */
     copy = SDL_BeginGPUCopyPass(cmd);
+    uploadDetail[1] = gpu_now() - uploadMark;
+    uploadMark = gpu_now();
     if (gsVertCount != 0 || gsVuVertCount != 0 || gsVuIdxCount != 0) {
         const uint32_t vuVertOffset = MAX_VERTS * sizeof(Vtx);
         const uint32_t vuIdxOffset = vuVertOffset + MAX_VU_VERTS * 48;
@@ -1399,7 +1408,9 @@ static void vk_frame_end(void) {
         uint32_t total = 0, at = 0;
         uint8_t *p;
         for (i = 0; i < sPendingCount; i++) {
-            total += ((sPending[i].bytes ? sPending[i].bytes : sPending[i].w * sPending[i].h * 4) + 15) & ~15u;
+            uint32_t bytes = sPending[i].bytes ? sPending[i].bytes : sPending[i].w * sPending[i].h * 4;
+            total += (bytes + 15) & ~15u;
+            uploadBytes += bytes;
         }
         if (tb == NULL || total > tbSize) {
             SDL_GPUTransferBufferCreateInfo ti;
@@ -1411,13 +1422,19 @@ static void vk_frame_end(void) {
             ti.size = tbSize = total > (4u << 20) ? (total + 0xFFFFF) & ~0xFFFFFu : 4u << 20;
             tb = SDL_CreateGPUTransferBuffer(sDev, &ti);
         }
+        uploadDetail[2] = gpu_now() - uploadMark;
+        uploadMark = gpu_now();
         p = tb != NULL ? SDL_MapGPUTransferBuffer(sDev, tb, true) : NULL;
+        uploadDetail[3] = gpu_now() - uploadMark;
         for (i = 0; i < sPendingCount; i++) {
             uint32_t bytes = sPending[i].bytes ? sPending[i].bytes : sPending[i].w * sPending[i].h * 4;
             if (p != NULL) {
                 SDL_GPUTextureTransferInfo src;
                 SDL_GPUTextureRegion dst;
+                uint64_t uploadStep = gpu_now();
                 memcpy(p + at, sPending[i].px, bytes);
+                uploadDetail[4] += gpu_now() - uploadStep;
+                uploadStep = gpu_now();
                 SDL_zero(src);
                 src.transfer_buffer = tb;
                 src.offset = at;
@@ -1428,15 +1445,19 @@ static void vk_frame_end(void) {
                 dst.h = sPending[i].h;
                 dst.d = 1;
                 SDL_UploadToGPUTexture(copy, &src, &dst, false);
+                uploadDetail[5] += gpu_now() - uploadStep;
                 at += (bytes + 15) & ~15u;
             }
             if (sPending[i].owns) { free(sPending[i].px); }
         }
         if (p != NULL) {
+            uploadMark = gpu_now();
             SDL_UnmapGPUTransferBuffer(sDev, tb);
+            uploadDetail[6] = gpu_now() - uploadMark;
         }
     }
     sPendingCount = 0;
+    uploadMark = gpu_now();
     /* A picture the game uploaded straight into a display buffer (a movie frame): from GS memory into a 512 x 448
        texture here, then scaled into that buffer's texture before the frame's draws (a fade goes on top). */
     for (i = 0; i < 2; i++) {
@@ -1481,7 +1502,10 @@ static void vk_frame_end(void) {
         SDL_UploadToGPUTexture(copy, &src, &dst, false);
         SDL_ReleaseGPUTransferBuffer(sDev, tb);
     }
+    uploadDetail[7] = gpu_now() - uploadMark;
+    uploadMark = gpu_now();
     SDL_EndGPUCopyPass(copy);
+    uploadDetail[8] = gpu_now() - uploadMark;
     gGsFbUploads = 0;
     sEndT[1] = gpu_now();
     /* replay the frame */
@@ -2149,6 +2173,13 @@ static void vk_frame_end(void) {
                         (double)(sEndT[1] - sEndT[0]) / 1e6, (double)(sEndT[2] - sEndT[1]) / 1e6, (double)(sEndT[3] - sEndT[2]) / 1e6,
                         (double)(sEndT[4] - sEndT[3]) / 1e6, (double)(now - sEndT[4]) / 1e6, gDrawImgMade, (double)gDrawImgNs / 1e6, gDrawImgPooled, gDrawImgFreed,
                         (unsigned)(gDrawUpBytes / 1024));
+                fprintf(stderr, "upload-detail: frame %u items %d bytes %u KB; acquire %.2f ms, begin %.2f, transfer-create %.2f, map %.2f, memcpy %.2f, enqueue %.2f, unmap %.2f, framebuffer %.2f, end-copy %.2f ms\\n",
+                        gGsFrame, uploadItems, uploadBytes / 1024,
+                        (double)uploadDetail[0] / 1e6, (double)uploadDetail[1] / 1e6,
+                        (double)uploadDetail[2] / 1e6, (double)uploadDetail[3] / 1e6,
+                        (double)uploadDetail[4] / 1e6, (double)uploadDetail[5] / 1e6,
+                        (double)uploadDetail[6] / 1e6, (double)uploadDetail[7] / 1e6,
+                        (double)uploadDetail[8] / 1e6);
             }
         }
     }
