@@ -99,7 +99,7 @@ public class LauncherActivity extends Activity {
         option.setLetterSpacing(0.035f);
         option.setGravity(Gravity.CENTER_VERTICAL);
         option.setPadding(dp(2), dp(6), dp(12), dp(6));
-        option.setBackgroundColor(Color.TRANSPARENT);
+        option.setBackground(menuOptionBackground(false, true));
         option.setMinHeight(dp(40));
         option.setFocusable(true);
         option.setClickable(false);
@@ -203,6 +203,22 @@ public class LauncherActivity extends Activity {
         return drawable;
     }
 
+    private GradientDrawable menuOptionBackground(boolean highlighted, boolean enabled) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(highlighted ? Color.argb(34, 255, 190, 55) : enabled ? Color.argb(12, 255, 255, 255) : Color.argb(5, 255, 255, 255));
+        drawable.setCornerRadius(dp(5));
+        drawable.setStroke(dp(highlighted ? 2 : 1), highlighted ? Color.argb(235, 255, 195, 65) : Color.argb(enabled ? 72 : 32, 255, 255, 255));
+        return drawable;
+    }
+
+    private GradientDrawable panelActionBackground(boolean highlighted, boolean enabled) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(highlighted ? Color.argb(42, 255, 190, 55) : enabled ? Color.argb(48, 255, 255, 255) : Color.argb(22, 255, 255, 255));
+        drawable.setCornerRadius(dp(8));
+        drawable.setStroke(dp(highlighted ? 2 : 1), highlighted ? Color.argb(235, 255, 195, 65) : Color.argb(enabled ? 105 : 55, 255, 255, 255));
+        return drawable;
+    }
+
     private TextView createPanelText(String value, int size, int color) {
         TextView text = new TextView(this);
         text.setText(value);
@@ -218,9 +234,28 @@ public class LauncherActivity extends Activity {
         TextView action = createPanelText(label, 15, enabled ? NORMAL_COLOR : DISABLED_COLOR);
         action.setPadding(dp(16), dp(8), dp(16), dp(8));
         action.setMinHeight(dp(48));
-        action.setBackground(panelBackground(
-                enabled ? Color.argb(48, 255, 255, 255) : Color.argb(22, 255, 255, 255), 8));
+        action.setBackground(panelActionBackground(false, enabled));
         action.setEnabled(enabled);
+        action.setFocusable(enabled);
+        action.setClickable(enabled);
+        if (enabled) {
+            action.setOnTouchListener((view, event) -> {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        view.setBackground(panelActionBackground(true, true));
+                        view.setElevation(dp(4));
+                        view.animate().scaleX(1.015f).scaleY(1.015f).setDuration(100).start();
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        view.setBackground(panelActionBackground(false, true));
+                        view.setElevation(0f);
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
+                        break;
+                }
+                return false;
+            });
+        }
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(10);
@@ -465,6 +500,7 @@ public class LauncherActivity extends Activity {
         highlightedOption = target;
         if (highlightedOption != null) {
             highlightedOption.setTextColor(HIGHLIGHT_COLOR);
+            highlightedOption.setBackground(menuOptionBackground(true, true));
             highlightedOption.setShadowLayer(dp(10.25f), 0, 0, Color.rgb(255, 183, 35));
             highlightedOption.animate().scaleX(1.025f).scaleY(1.025f)
                     .setDuration(110).start();
@@ -476,6 +512,7 @@ public class LauncherActivity extends Activity {
             highlightedOption.setTextColor(menuScreen == 0
                     && !highlightedOption.isEnabled() ? DISABLED_COLOR : NORMAL_COLOR);
             highlightedOption.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
+            highlightedOption.setBackground(menuOptionBackground(false, highlightedOption.isEnabled()));
             highlightedOption.animate().scaleX(1.0f).scaleY(1.0f)
                     .setDuration(110).start();
             highlightedOption = null;
