@@ -74,7 +74,7 @@ static int sPipeCount;
 
 /* textures created this frame, to upload in the copy pass */
 #define MAX_PENDING 4096
-static struct { SDL_GPUTexture *tex; uint32_t w, h; uint32_t *px; uint32_t bytes, level; /* bytes 0: w * h * 4 */ } sPending[MAX_PENDING];
+static struct { SDL_GPUTexture *tex; uint32_t w, h; uint32_t *px; uint32_t bytes, level; int owns; /* bytes 0: w * h * 4 */ } sPending[MAX_PENDING];
 static int sPendingCount;
 
 static uint64_t gpu_now(void) { return SDL_GetTicksNS(); }
@@ -331,8 +331,30 @@ static int tex_upload(GsTex handle, int level, uint32_t w, uint32_t h, int forma
     sPending[sPendingCount].px = (uint32_t *)px;
     sPending[sPendingCount].bytes = bytes;
     sPending[sPendingCount].level = (uint32_t)level;
+    sPending[sPendingCount].owns = 1;
     {
         extern uint64_t gDrawUpBytes; /* BT3_DRAW_LOG */
+        gDrawUpBytes += bytes;
+    }
+    sPendingCount++;
+    return 1;
+}
+
+/* Queues pack-cache pixels without taking ownership; the cache pins them until frameEnd returns. */
+static int tex_upload_borrowed(GsTex handle, int level, uint32_t w, uint32_t h, int format, const void *px, uint32_t bytes) {
+    (void)format;
+    if (sPendingCount == MAX_PENDING) {
+        return 0;
+    }
+    sPending[sPendingCount].tex = (SDL_GPUTexture *)(uintptr_t)handle;
+    sPending[sPendingCount].w = w;
+    sPending[sPendingCount].h = h;
+    sPending[sPendingCount].px = (uint32_t *)px;
+    sPending[sPendingCount].bytes = bytes;
+    sPending[sPendingCount].level = (uint32_t)level;
+    sPending[sPendingCount].owns = 0;
+    {
+        extern uint64_t gDrawUpBytes;
         gDrawUpBytes += bytes;
     }
     sPendingCount++;
@@ -1385,7 +1407,7 @@ static void vk_frame_end(void) {
                 SDL_UploadToGPUTexture(copy, &src, &dst, false);
                 at += (bytes + 15) & ~15u;
             }
-            free(sPending[i].px);
+            if (sPending[i].owns) { free(sPending[i].px); }
         }
         if (p != NULL) {
             SDL_UnmapGPUTransferBuffer(sDev, tb);
@@ -2312,6 +2334,7 @@ GsBackend sVulkanBackend = {
     white_tex,
     tex_create,
     tex_upload,
+    tex_upload_borrowed,
     tex_destroy,
     tex_slots_left,
     target_ensure,
