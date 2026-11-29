@@ -52,6 +52,19 @@ extern int Port_MenusWide(void); /* plat_stub.c: the menu layout "Widescreen" */
 extern int Port_PageAspectMilli(void); /* plat_stub.c: the shape of the page shown now (4:3 in the menus if asked for) */
 extern int gPortMusicPercent, gPortSePercent, gPortVoicePercent, gPortStagePercent;
 
+/* Shared visual-particle budget. 100 keeps the original rate; lower values evenly
+ * thin visual-only spawn requests without touching gameplay or simulation RNG. */
+int Port_FxAllowSpawn(void) {
+    static unsigned int sequence;
+    int quality = Port_Setting("fx_reduction", 100);
+    unsigned int slot;
+
+    if (quality <= 0) return 0;
+    if (quality >= 100) return 1;
+    slot = sequence++ % 100;
+    return slot < (unsigned int)quality;
+}
+
 static GsBackend *sBackend;
 
 /* The last picture again, with the overlay on it (Port_UiBanner, ui.cpp), and the window's events taken: for the
