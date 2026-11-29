@@ -254,6 +254,8 @@ int main(int, char **) {
     setenv("TMPDIR", root.c_str(), 1);
     setenv("BT3_PROGRAM", (root + "bt3").c_str(), 1);
     setenv("BT3_GS", "gpu", 1);
+    // Keep mods in the shared library-level folder, not inside an individual ISO installation.
+    setenv("BT3_MODS", (root + "gamedata/mods").c_str(), 1);
 
     std::string why;
     void *game = load_game(why);
