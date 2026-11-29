@@ -353,8 +353,9 @@ void copy_out_atomic(Iso &iso, Uint64 offset, Uint64 size, const std::string &pa
     if (rename(part.c_str(), path.c_str()) != 0) {
         const int e = errno;
         struct stat parentInfo, tempCheck;
-        bool parentExists = slash != std::string::npos &&
-                            stat(path.substr(0, slash).c_str(), &parentInfo) == 0;
+        const size_t parentSlash = path.find_last_of('/');
+        bool parentExists = parentSlash != std::string::npos &&
+                            stat(path.substr(0, parentSlash).c_str(), &parentInfo) == 0;
         bool tempExists = stat(part.c_str(), &tempCheck) == 0;
         say("[diag] Rename failure details: temp_exists=" + std::string(tempExists ? "yes" : "no") +
             ", parent_exists=" + std::string(parentExists ? "yes" : "no") +
