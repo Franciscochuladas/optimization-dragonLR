@@ -112,7 +112,8 @@ extern EftCharSlots *gEftCharSlot;
 extern EftBladeMgr *gEftBlade;
 extern EftBlind *gEftBlind;
 #ifdef PORT
-extern int Port_NetView(void);          /* port/src/gs/net.c: the local player's view (0 or 1) when online, or -1 */
+extern int Port_NetView(void);
+extern int Port_FxAllowSpawn(void);          /* port/src/gs/net.c: the local player's view (0 or 1) when online, or -1 */
 extern s32 BtlCam_GetPriorityView(void);
 #endif
 extern void *gEftAnimPartList;
@@ -182,7 +183,10 @@ void EftGndDust_GetLightColors(u8 *colA, u8 *colB) {
 
 /* Starts one piece from a definition block. Two draws of the VU0 generator: speed spread and spin direction. */
 EftGroundPiece *EftGndDust_SpawnPiece(EftGroundWork *w, EftGroundDef *def, s32 flags, f32 size, f32 rot) {
-    EftGroundPiece *p = EftGndDust_AllocPart(&w->active, w->free);
+    EftGroundPiece *p;
+
+    if (!Port_FxAllowSpawn()) return NULL;
+    p = EftGndDust_AllocPart(&w->active, w->free);
     f32 spin;
 
     if (p != NULL) {
@@ -222,7 +226,10 @@ EftGroundPiece *EftGndDust_SpawnPiece(EftGroundWork *w, EftGroundDef *def, s32 f
 EftGroundPiece *EftGndDust_SpawnPieceEx(EftGroundWork *w, Vec4 *pos, Vec4 *dir, EftGroundRgba *colA, EftGroundRgba *colB,
                                        f32 sizeX, f32 sizeY, f32 growX, f32 growY, f32 speed, f32 drag, f32 rot,
                                        f32 spin, s16 life, s16 fade, s16 tex, f32 unkB8, f32 gravity, s32 flags) {
-    EftGroundPiece *p = EftGndDust_AllocPart(&w->active, w->free);
+    EftGroundPiece *p;
+
+    if (!Port_FxAllowSpawn()) return NULL;
+    p = EftGndDust_AllocPart(&w->active, w->free);
 
     if (p != NULL) {
         Vec4_Copy(&p->pos, pos);
