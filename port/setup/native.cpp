@@ -237,8 +237,8 @@ void copy_out(Iso &iso, Uint64 offset, Uint64 size, const std::string &path, std
 // Android storage preflight and resumable, atomic writes for the main game-data extraction.
 #ifdef BT3_ANDROID
 bool file_matches(const std::string &path, Uint64 size) {
-    SDL_PathInfo info;
-    return SDL_GetPathInfo(path.c_str(), &info) && info.size == size;
+    struct stat info;
+    return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) && (Uint64)info.st_size == size;
 }
 
 void check_android_space(const std::string &root, const std::string &data, Iso &iso, const std::vector<const IsoFile *> &take) {
@@ -393,16 +393,21 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
     say("[diag] Data path prepared.");
     std::string marker = data + ".installed";
     say("[diag] Marker path prepared.");
-    SDL_PathInfo info;
     say(std::string("[diag] Marker check path: ") + marker);
 #ifdef BT3_ANDROID
     struct stat markerStat;
+    errno = 0;
     int markerStatResult = stat(marker.c_str(), &markerStat);
-    say(std::string("[diag] POSIX stat marker returned: result=") + std::to_string(markerStatResult) + ", errno=" + std::to_string(errno));
-#endif
+    int markerErrno = errno;
+    say(std::string("[diag] POSIX stat marker returned: result=") + std::to_string(markerStatResult) + ", errno=" + std::to_string(markerErrno));
+    bool markerExists = markerStatResult == 0 && S_ISREG(markerStat.st_mode);
+    say(std::string("[diag] Marker existence determined with POSIX stat: exists=") + (markerExists ? "yes" : "no"));
+#else
+    SDL_PathInfo info;
     say("[diag] About to call SDL_GetPathInfo for marker.");
     bool markerExists = SDL_GetPathInfo(marker.c_str(), &info);
     say(std::string("[diag] SDL_GetPathInfo marker returned; exists=") + (markerExists ? "yes" : "no"));
+#endif
     if (markerExists) {
         say("@skip already unpacked");
         return;
