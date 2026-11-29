@@ -1,6 +1,8 @@
 #include "common.h"
 #include "battle/eft_h.h"
 
+extern int Port_FxAllowSpawn(void);
+
 /*
  * Technique effects, second part: 0x14B108..0x14F230. See include/battle/eft_h.h for the layouts.
  * Everything called outside the file is declared here with this file's own view types.
@@ -1574,7 +1576,7 @@ void EftEmit_SpawnType2(EftSet *set, EftSetHandles *handles, s32 flags, s32 type
     Vec3_ScaleAdd(&p, dir, pos, part->unk10 * scale);
     p.w = 1.0f;
     if (flags & EFT_CMD_START) {
-        if (H(n) == NULL) {
+        if (H(n) == NULL && Port_FxAllowSpawn()) {
             u8 *res = set->array[3] + (g->catFirst + part->res) * 0x48;
             s32 *tex = set->pair[g->firstPair + idx].a;
             EftEmitArg2 arg = { chr, type, part->unk2, 0, tex, res, rate };
@@ -1636,7 +1638,7 @@ void EftEmit_SpawnType16(EftSet *set, EftSetHandles *handles, s32 flags, s32 typ
     Vec3_ScaleAdd(&p, dir, pos, part->unk10 * scale);
     p.w = 1.0f;
     if (flags & EFT_CMD_START) {
-        if (H(n) == NULL) {
+        if (H(n) == NULL && Port_FxAllowSpawn()) {
             u8 *res = set->array[1];
             s32 ri = g->catFirst + part->res;
             s32 *texA = set->pairAt[EFT_SET_PAIR + g->firstPair + idx].a;
@@ -1722,7 +1724,7 @@ void EftEmit_SpawnType17(EftSet *set, EftSetHandles *handles, s32 flags, s32 typ
             H(n) = NULL;
         }
     }
-    if (create) {
+    if (create && Port_FxAllowSpawn()) {
         u8 *res = set->array[1] + (g->catFirst + part->res) * 0x108;
         s32 *texA = set->pairAt[EFT_SET_PAIR + g->firstPair + idx].a;
         s32 *texB = set->pairAt[EFT_SET_PAIR + g->firstPair + idx].b;
@@ -1798,7 +1800,7 @@ void EftEmit_SpawnType18(EftSet *set, EftSetHandles *handles, s32 flags, s32 typ
     Vec3_ScaleAdd(&p, dir, pos, part->unk10 * scale);
     p.w = 1.0f;
     if (flags & EFT_CMD_START) {
-        if (H(n) == NULL) {
+        if (H(n) == NULL && Port_FxAllowSpawn()) {
             u8 *res = set->array[1] + (g->catFirst + part->res) * 0x108;
             s32 *texA = set->pairAt[EFT_SET_PAIR + g->firstPair + idx].a;
             s32 *texB = set->pairAt[EFT_SET_PAIR + g->firstPair + idx].b;
@@ -1871,7 +1873,7 @@ void EftEmit_SpawnType14(EftSet *set, EftSetHandles *handles, s32 flags, s32 typ
     Vec3_ScaleAdd(&p, dir, pos, part->unk10 * scale);
     p.w = 1.0f;
     if (flags & EFT_CMD_START) {
-        if (H(n) == NULL) {
+        if (H(n) == NULL && Port_FxAllowSpawn()) {
             u8 *res = set->array[0];
             s32 *tex;
 
@@ -1943,7 +1945,7 @@ void EftEmit_SpawnType5(EftSet *set, EftSetHandles *handles, s32 flags, s32 type
     Vec3_ScaleAdd(&p, dir, pos, part->unk10 * scale);
     p.w = 1.0f;
     if (flags & EFT_CMD_START) {
-        if (H(n) == NULL) {
+        if (H(n) == NULL && Port_FxAllowSpawn()) {
             u8 *res = set->array[1];
             s32 ri = g->catFirst + part->res;
             s32 *texA = set->pairAt[EFT_SET_PAIR + g->firstPair + idx].a;
