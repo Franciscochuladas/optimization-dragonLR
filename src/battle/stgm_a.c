@@ -36,6 +36,8 @@ typedef struct StgMFrustum {
     u8 unk0[0xD0];
 } StgMFrustum; /* StgFrustum in battle/stg_a.h */
 
+extern int Port_Setting(const char *name, int def);
+
 extern BtlStageM *gBtlStage;
 extern StgMOfsTable *gStgAnimTable;
 
@@ -58,6 +60,14 @@ extern void Vu0Cur_Translate(Vec4 *v);
 extern void Vu0Cur_StoreMtx(void *m);
 extern void Vu0Cur_LoadMtx(void *m);
 extern void *memset(void *, s32, u32);
+
+/* Global stage-only quality setting. It affects drawing, never collision or stage simulation. */
+static s32 StgModel_GetQuality(void) {
+    s32 quality = Port_Setting("stage_quality", 100);
+    if (quality < 0) return 0;
+    if (quality > 100) return 100;
+    return quality;
+}
 
 /* Draws the animated stage objects: for each animation, every object that plays it, posed at its frame. */
 void StgModel_DrawAnims(void) {
@@ -348,6 +358,7 @@ void StgModel_Draw(void *view) {
     s32 i;
     s32 j;
     s32 k;
+    s32 quality;
     u32 chain;
 
     if (Battle_GetWork()->flags & 0x2000) {
@@ -358,6 +369,7 @@ void StgModel_Draw(void *view) {
     }
     mdl = gBtlStage->mdl;
     vis = gBtlStage->vis;
+    quality = StgModel_GetQuality();
     StgModel_SetDrawEnv();
 
     if (mdl->grp[STGM_GRP_BACK].count != 0) {
@@ -369,7 +381,7 @@ void StgModel_Draw(void *view) {
         Dma_AddZbuf(0xE0, 0);
     }
 
-    if (!(Battle_GetWork()->flags & 0x0080000000000000)) {
+    if (quality >= 40 && !(Battle_GetWork()->flags & 0x0080000000000000)) {
         Dma_AddZbuf(0xE0, 1);
         EftStageScroll_Draw();
         Dma_AddZbuf(0xE0, 0);
@@ -452,13 +464,15 @@ void StgModel_Draw(void *view) {
         }
     }
 
-    StgModel_DrawAnims();
+    if (quality >= 50) {
+        StgModel_DrawAnims();
+    }
 
-    if (BtlStage_GetId() == 8) {
+    if (quality >= 30 && BtlStage_GetId() == 8) {
         blend = StgModel_DrawDebris(0, vis);
     }
 
-    if (BtlStage_GetId() != 5 && mdl->grp[STGM_GRP_BLEND_A].count != 0) {
+    if (quality >= 20 && BtlStage_GetId() != 5 && mdl->grp[STGM_GRP_BLEND_A].count != 0) {
         blend = 1;
         Vu1Pkt_LoadProg4(((StgMView *)view)->mtx100);
         Dma_AddZbuf(0xE0, 1);
@@ -470,7 +484,7 @@ void StgModel_Draw(void *view) {
         Dma_AddZbuf(0xE0, 0);
     }
 
-    if (mdl->grp[STGM_GRP_BLEND_B].count != 0) {
+    if (quality >= 40 && mdl->grp[STGM_GRP_BLEND_B].count != 0) {
         blend = 1;
         Vu1Pkt_LoadProg4(((StgMView *)view)->mtx100);
         Dma_AddZbuf(0xE0, 1);
@@ -482,7 +496,7 @@ void StgModel_Draw(void *view) {
         Dma_AddZbuf(0xE0, 0);
     }
 
-    if (mdl->grp[STGM_GRP_BLEND_C].count != 0) {
+    if (quality >= 60 && mdl->grp[STGM_GRP_BLEND_C].count != 0) {
         blend = 1;
         Vu1Pkt_LoadProg4(((StgMView *)view)->mtx100);
         Dma_AddZbuf(0xE0, 1);
@@ -493,7 +507,7 @@ void StgModel_Draw(void *view) {
         Dma_AddZbuf(0xE0, 0);
     }
 
-    if (BtlStage_GetId() != 8) {
+    if (quality >= 30 && BtlStage_GetId() != 8) {
         blend = StgModel_DrawDebris(blend, vis);
     }
     Dma_AddZbuf(0xE0, 0);
@@ -504,6 +518,7 @@ void StgModel_Draw(void *view) {
 
 /* Queues the stage's GS state: frame buffer of this frame, depth buffer, blend, test, filter, clamps. */
 void StgModel_SetDrawEnv(void) {
+    s32 quality = StgModel_GetQuality();
     u32 pkt[40] = {
         0x10000009, 0, 0x10000000, 0x50000009,                /* DMA cnt 9 / VIF direct 9 */
         0x8008, 0x10000000, 0xE, 0,                           /* GIF tag: 8 x A+D, EOP */
@@ -517,6 +532,8 @@ void StgModel_SetDrawEnv(void) {
         1, 0, 0x46, 0,                                        /* COLCLAMP */
     };
 
+    pkt[24] = quality <= 20 ? 0 : quality < 60 ? 0x20 : 0x60;
+    pkt[24] = quality <= 20 ? 0 : quality < 60 ? 0x20 : 0x60;
     Dma_AddData(pkt, 0xA0);
 }
 
@@ -568,6 +585,7 @@ void StgModel_SetTestDefault(void) {
 
 /* The same state as StgModel_SetDrawEnv with TEST_1 = 0x507FB, for the animated objects. */
 void StgModel_SetAnimDrawEnv(void) {
+    s32 quality = StgModel_GetQuality();
     u32 pkt[40] = {
         0x10000009, 0, 0x10000000, 0x50000009,
         0x8008, 0x10000000, 0xE, 0,
