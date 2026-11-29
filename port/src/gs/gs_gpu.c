@@ -70,6 +70,24 @@ typedef struct Pipe {
 } Pipe;
 static Pipe sPipes[1024];
 static int sPipeCount;
+static uint32_t sPipeKeysPending[1024];
+static int sPipeKeysPendingCount;
+uint64_t gPipeCacheHits, gPipeCacheMisses;
+uint64_t gPipeLinearChecks, gPipeBackendHits, gPipeBackendMisses;
+
+/* Persist newly discovered keys in one append operation per frame, not one open/close per pipeline. */
+static void pipelines_save_pending(void) {
+    FILE *f;
+    int i;
+    if (sPipeKeysPendingCount == 0) { return; }
+    f = fopen(pipeline_file(), "a");
+    if (f == NULL) { return; }
+    for (i = 0; i < sPipeKeysPendingCount; i++) {
+        fprintf(f, "%08x\n", sPipeKeysPending[i]);
+    }
+    fclose(f);
+    sPipeKeysPendingCount = 0;
+}
 
 /* textures created this frame, to upload in the copy pass */
 #define MAX_PENDING 4096
@@ -629,11 +647,9 @@ static int pipeline_create(uint32_t key, int remember) {
         fprintf(stderr, "bt3: pipeline %08x: %s\n", key, SDL_GetError());
         return 0;
     }
-    if (remember) { /* first seen in this run: known from the next start on */
-        FILE *f = fopen(pipeline_file(), "a");
-        if (f != NULL) {
-            fprintf(f, "%08x\n", key);
-            fclose(f);
+    if (remember) { /* first seen in this run: queued for one batched append at frame end */
+        if (sPipeKeysPendingCount < (int)(sizeof(sPipeKeysPending) / sizeof(sPipeKeysPending[0]))) {
+            sPipeKeysPending[sPipeKeysPendingCount++] = key;
         }
         gGpuNewPipes++;
     }
@@ -668,10 +684,13 @@ static int pipe_get(uint32_t key) {
     int i;
     if (!sShadowStencil) { key &= ~(1u << 24); }
     for (i = 0; i < sPipeCount; i++) {
+        gPipeLinearChecks++;
         if (sPipes[i].key == key) {
+            gPipeBackendHits++;
             return i;
         }
     }
+    gPipeBackendMisses++;
     return pipeline_create(key, 1);
 }
 
@@ -1187,6 +1206,7 @@ static void render_areas(int w[MAX_TARGETS], int h[MAX_TARGETS]) {
 
 static void vk_frame_end(void) {
     fx_frame();
+    pipelines_save_pending();
     SDL_GPUCommandBuffer *cmd;
     SDL_GPUCopyPass *copy;
     SDL_GPURenderPass *pass = NULL;
@@ -2160,13 +2180,18 @@ static void vk_frame_end(void) {
         for (k = 0; k < 11; k++) { statSum[k] += stat[k]; }
         if (++statFrames == 30) {
             if (GS_VERBOSE_ENABLED) {
-                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu, date-sampler %llu, passes %llu, target-switches %llu\n",
+                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu, date-sampler %llu, passes %llu, target-switches %llu; pipe-cache hit %llu miss %llu, backend hit %llu miss %llu checks %llu\n",
                         (unsigned long long)statSum[0] / 30, (unsigned long long)statSum[1] / 30,
                         (unsigned long long)statSum[2] / 30, (unsigned long long)statSum[3] / 30,
                         (unsigned long long)statSum[4] / 30, (unsigned long long)statSum[5] / 30,
                         (unsigned long long)statSum[6] / 30, (unsigned long long)statSum[7] / 30,
                         (unsigned long long)statSum[8] / 30, (unsigned long long)statSum[9] / 30,
-                        (unsigned long long)statSum[10] / 30);
+                        (unsigned long long)statSum[10] / 30,
+                        (unsigned long long)gPipeCacheHits / 30, (unsigned long long)gPipeCacheMisses / 30,
+                        (unsigned long long)gPipeBackendHits / 30, (unsigned long long)gPipeBackendMisses / 30,
+                        (unsigned long long)gPipeLinearChecks / 30);
+                gPipeCacheHits = gPipeCacheMisses = 0;
+                gPipeBackendHits = gPipeBackendMisses = gPipeLinearChecks = 0;
             }
             memset(statSum, 0, sizeof(statSum));
             statFrames = 0;
