@@ -763,10 +763,7 @@ public class LauncherActivity extends Activity {
             return;
         }
         String folder = entry.optString("folder", "");
-        File base = getExternalFilesDir(null);
-        File marker = base == null ? null
-                : new File(new File(new File(base, "gamedata"), folder), ".installed");
-        if (folder.isEmpty() || marker == null || !marker.isFile()) {
+        if (folder.isEmpty() || !isInstalled(folder)) {
             Toast.makeText(this, "Esta ISO todavía no está extraída. Vuelve a importarla desde Biblioteca.", Toast.LENGTH_LONG).show();
             return;
         }
@@ -774,6 +771,26 @@ public class LauncherActivity extends Activity {
         Intent game = new Intent(this, GameActivity.class);
         game.putExtra(EXTRA_INSTALL_FOLDER, folder);
         startActivity(game);
+    }
+
+    // Game data is unpacked into internal storage; earlier versions used the app's shared storage.
+    private boolean isInstalled(String folder) {
+        if (new File(new File(new File(getFilesDir(), "gamedata"), folder), ".installed").isFile()) return true;
+        File shared = getExternalFilesDir(null);
+        return shared != null
+                && new File(new File(new File(shared, "gamedata"), folder), ".installed").isFile();
+    }
+
+    // Folders of extractions that never finished (the app was closed). Only call while none is running.
+    private void deleteUnfinishedInstalls() {
+        File[] folders = new File(getFilesDir(), "gamedata").listFiles();
+        if (folders == null) return;
+        for (File folder : folders) {
+            if (folder.isDirectory() && folder.getName().startsWith("iso ")
+                    && !new File(folder, ".installed").isFile()) {
+                deleteRecursively(folder);
+            }
+        }
     }
 
     private void openIsoPicker() {
@@ -812,8 +829,9 @@ public class LauncherActivity extends Activity {
                 catch (NumberFormatException ignored) { }
             }
         }
-        File gameData = new File(getExternalFilesDir(null), "gamedata");
-        while (new File(gameData, "iso " + next).exists()) next++;
+        File internal = new File(getFilesDir(), "gamedata");
+        File shared = new File(getExternalFilesDir(null), "gamedata");
+        while (new File(internal, "iso " + next).exists() || new File(shared, "iso " + next).exists()) next++;
         return "iso " + next;
     }
 
@@ -842,7 +860,7 @@ public class LauncherActivity extends Activity {
                 }
                 final File copiedIso = destination;
                 final String folder = nextInstallFolder(readLibrary());
-                runOnUiThread(() -> beginIsoExtraction(base, copiedIso, folder, originalName));
+                runOnUiThread(() -> beginIsoExtraction(copiedIso, folder, originalName));
             } catch (Exception error) {
                 if (destination != null) destination.delete();
                 final String message = error.getMessage() != null ? error.getMessage() : "error de lectura";
@@ -852,27 +870,32 @@ public class LauncherActivity extends Activity {
         }, "DragonLR-ISO-Import").start();
     }
 
-    private void beginIsoExtraction(File base, File iso, String folder, String originalName) {
-        if (isoExtracting) {
+    private void beginIsoExtraction(File iso, String folder, String originalName) {
+        if (isoExtracting || nativeExtractionRunning()) {
             iso.delete();
             return;
         }
         isoExtracting = true;
         showExtractionProgress();
-        try {
-            File installerLog = DiagnosticsManager.createInstallerLog(this);
-            DiagnosticsManager.record("Inicio de diagnóstico de instalación ISO: " + originalName);
-            nativeStartExtraction(base.getAbsolutePath(), iso.getAbsolutePath(), folder, installerLog.getAbsolutePath());
-        } catch (Throwable error) {
-            isoExtracting = false;
-            hideExtractionProgress();
-            iso.delete();
-            Toast.makeText(this, "No se pudo iniciar la extracción: " + error.getMessage(),
-                    Toast.LENGTH_LONG).show();
-            return;
-        }
+        final File base = getFilesDir();
 
         new Thread(() -> {
+            try {
+                deleteUnfinishedInstalls();
+                File installerLog = DiagnosticsManager.createInstallerLog(this);
+                DiagnosticsManager.record("Inicio de diagnóstico de instalación ISO: " + originalName);
+                nativeStartExtraction(base.getAbsolutePath(), iso.getAbsolutePath(), folder,
+                        installerLog.getAbsolutePath());
+            } catch (Throwable error) {
+                iso.delete();
+                runOnUiThread(() -> {
+                    isoExtracting = false;
+                    hideExtractionProgress();
+                    Toast.makeText(this, "No se pudo iniciar la extracción: " + error.getMessage(),
+                            Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
             boolean success = false;
             String failure = "";
             while (nativeExtractionRunning()) {
@@ -906,6 +929,11 @@ public class LauncherActivity extends Activity {
             nativeJoinExtraction();
             final boolean extracted = success;
             final String errorText = failure;
+            if (!extracted) {
+                // (here, not on the UI thread: there can be tens of thousands of files)
+                deleteRecursively(new File(new File(base, "gamedata"), folder));
+                iso.delete();
+            }
             runOnUiThread(() -> {
                 DiagnosticsManager.record(extracted ? "Extracción ISO completada." : "Extracción ISO detenida: " + errorText);
                 isoExtracting = false;
@@ -929,8 +957,6 @@ public class LauncherActivity extends Activity {
                                 Toast.LENGTH_LONG).show();
                     }
                 } else {
-                    deleteRecursively(new File(new File(base, "gamedata"), folder));
-                    iso.delete();
                     Toast.makeText(this, "No se pudo extraer la ISO: "
                             + (errorText.isEmpty() ? "error desconocido" : errorText), Toast.LENGTH_LONG).show();
                 }

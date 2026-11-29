@@ -1,6 +1,8 @@
 // The Android app's native part (libmain.so).
 //   1. The launcher imports the player's own disc image and unpacks it once (port/setup/native.cpp)
-//      into Android/data/com.dragonlr.bt3/files/gamedata/iso n before it appears in the library.
+//      into the app's internal files/gamedata/iso n before it appears in the library. Tens of thousands of files
+//      go in one folder, and the shared storage (Android/data) searches the whole folder for every new name.
+//      Installations that earlier versions made in Android/data/com.dragonlr.bt3/files still work from there.
 //   2. Reserves the game's 4 GB window, loads the game (libbt3.so) 0x20000000 into it and runs it
 //      (port/src/plat_mem.c, "Android").
 //   3. Feeds the on-screen buttons (GameActivity.java) to the game as a controller.
@@ -322,13 +324,19 @@ int main(int, char **) {
     }
     const std::string selectedIso = activity_extra("dragonlr.iso.path");
     const std::string installName = activity_extra("dragonlr.iso.install");
-    if (!Native_Installed(root, installName) && !install(root, selectedIso, installName)) {
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    std::string dataBase = internal != NULL ? std::string(internal) + "/" : root;
+    if (!Native_Installed(dataBase, installName) && Native_Installed(root, installName)) {
+        dataBase = root; // unpacked into the shared storage by an earlier version
+    }
+    if (!Native_Installed(dataBase, installName) && !install(dataBase, selectedIso, installName)) {
         return 0;
     }
     setenv("HOME", root.c_str(), 1);
     setenv("TMPDIR", root.c_str(), 1);
     setenv("BT3_PROGRAM", (root + "bt3").c_str(), 1);
-    const std::string dataRoot = root + "gamedata/" + (installName.empty() ? "" : installName + "/");
+    const std::string dataRoot = dataBase + "gamedata/" + (installName.empty() ? "" : installName + "/");
+    fprintf(stderr, "bt3: game data in %s\n", dataRoot.c_str());
     setenv("BT3_DATA", dataRoot.c_str(), 1);
     setenv("BT3_GS", "gpu", 1);
     // Keep mods in the shared library-level folder, not inside an individual ISO installation.

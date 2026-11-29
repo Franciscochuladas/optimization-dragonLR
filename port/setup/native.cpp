@@ -307,64 +307,169 @@ void check_android_space(const std::string &root, const std::string &data, Iso &
 }
 #endif
 
-void copy_out_atomic(Iso &iso, Uint64 offset, Uint64 size, const std::string &path, std::vector<Uint8> &buf) {
 #ifdef BT3_ANDROID
-    if (file_matches(path, size)) {
-        return;
+// Time spent in each kind of operation since the last "[perf]" line (installer thread only).
+struct Perf {
+    Uint64 check = 0, read = 0, create = 0, write = 0, close = 0, rename = 0; // nanoseconds
+    Uint64 bytes = 0, since = 0;
+    Uint32 files = 0, retries = 0;
+} sPerf;
+
+struct Timed {
+    Uint64 &sum, start;
+    explicit Timed(Uint64 &s) : sum(s), start(SDL_GetTicksNS()) {}
+    ~Timed() { sum += SDL_GetTicksNS() - start; }
+};
+
+void perf_reset() {
+    sPerf = Perf();
+    sPerf.since = SDL_GetTicksNS();
+}
+
+// One line for the files handled since the last one. It also times the lookup of a name that does not exist in
+// `dir`: if that grows with the number of files in the folder, the storage layer is searching the whole folder.
+void perf_report(const std::string &archive, Uint32 at, Uint32 count, const std::string &dir) {
+    struct stat info;
+    const std::string probe = dir + "probe-" + std::to_string(at) + ".none";
+    const Uint64 before = SDL_GetTicksNS();
+    (void)stat(probe.c_str(), &info);
+    const Uint64 lookup = SDL_GetTicksNS() - before;
+    const double seconds = (double)(before - sPerf.since) / 1e9;
+    char line[320];
+    snprintf(line, sizeof(line),
+             "[perf] %s %u/%u: %u files, %.1f MB in %.2f s (%.0f files/s); ms: check=%.0f read=%.0f create=%.0f "
+             "write=%.0f close=%.0f rename=%.0f; missing-name lookup=%.0f us; retries=%u",
+             archive.c_str(), (unsigned)at, (unsigned)count, (unsigned)sPerf.files, sPerf.bytes / 1048576.0, seconds,
+             seconds > 0 ? sPerf.files / seconds : 0.0, sPerf.check / 1e6, sPerf.read / 1e6, sPerf.create / 1e6,
+             sPerf.write / 1e6, sPerf.close / 1e6, sPerf.rename / 1e6, lookup / 1e3, (unsigned)sPerf.retries);
+    say(line);
+    perf_reset();
+}
+
+// The filesystem a path is on, from the kernel's mount list (the longest mount point that contains it).
+std::string filesystem_of(const std::string &path) {
+    char *real = realpath(path.c_str(), NULL);
+    const std::string full = real != NULL ? real : path;
+    free(real);
+    std::string best = "unknown";
+    size_t bestLength = 0;
+    FILE *mounts = fopen("/proc/self/mounts", "r");
+    if (mounts == NULL) {
+        return best;
     }
-    // The archive directory is verified once before its entries are extracted.
-#endif
-    const std::string part = path + ".part";
-#ifdef BT3_ANDROID
-    // Use POSIX file descriptors consistently for Android extraction and rename.
-    int fd = open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    char row[1024], device[256], point[512], type[64];
+    while (fgets(row, sizeof(row), mounts) != NULL) {
+        if (sscanf(row, "%255s %511s %63s", device, point, type) != 3) continue;
+        const size_t n = strlen(point);
+        const bool inside = full.compare(0, n, point) == 0 && (n == 1 || full.size() == n || full[n] == '/');
+        if (inside && n >= bestLength) { // (a later mount on the same point hides the earlier one)
+            bestLength = n;
+            best = std::string(type) + " at " + point;
+        }
+    }
+    fclose(mounts);
+    return best;
+}
+
+// One attempt at path.part -> path. Returns 0, or the errno of the step named in `what`; the temporary file is
+// left for the caller to look at and remove.
+int write_entry(Iso &iso, Uint64 offset, Uint64 size, const std::string &path, const std::string &part,
+                std::vector<Uint8> &buf, const char *&what) {
+    int fd;
+    {
+        Timed t(sPerf.create);
+        fd = open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    }
     if (fd < 0) {
-        const int e = errno;
-        throw Stop{"Could not create temporary file " + part +
-                   ". Android error " + std::to_string(e) + ": " + strerror(e)};
+        what = "create temporary file";
+        return errno;
     }
     Uint64 remaining = size;
     while (remaining > 0) {
         size_t n = remaining < buf.size() ? (size_t)remaining : buf.size();
-        iso.read(offset, buf.data(), n);
+        try {
+            Timed t(sPerf.read);
+            iso.read(offset, buf.data(), n);
+        } catch (...) {
+            close(fd);
+            unlink(part.c_str());
+            throw;
+        }
+        Timed t(sPerf.write);
         size_t written = 0;
         while (written < n) {
             ssize_t result = write(fd, buf.data() + written, n - written);
             if (result < 0 && errno == EINTR) continue;
             if (result <= 0) {
-                const int e = errno;
+                const int e = result < 0 ? errno : EIO;
                 close(fd);
-                unlink(part.c_str());
-                throw Stop{"Could not write temporary file " + part +
-                           ". Android error " + std::to_string(e) + ": " + strerror(e)};
+                what = "write temporary file";
+                return e;
             }
             written += (size_t)result;
         }
         offset += n;
         remaining -= n;
     }
-    if (close(fd) != 0) {
-        const int e = errno;
-        unlink(part.c_str());
-        throw Stop{"Could not close temporary file " + part +
-                   ". Android error " + std::to_string(e) + ": " + strerror(e)};
+    {
+        Timed t(sPerf.close);
+        if (close(fd) != 0) {
+            what = "close temporary file";
+            return errno;
+        }
     }
-    errno = 0;
+    Timed t(sPerf.rename);
     if (rename(part.c_str(), path.c_str()) != 0) {
-        const int e = errno;
-        struct stat parentInfo, tempCheck;
-        const size_t parentSlash = path.find_last_of('/');
-        bool parentExists = parentSlash != std::string::npos &&
-                            stat(path.substr(0, parentSlash).c_str(), &parentInfo) == 0;
-        bool tempExists = stat(part.c_str(), &tempCheck) == 0;
-        say("[diag] Rename failure details: temp_exists=" + std::string(tempExists ? "yes" : "no") +
-            ", parent_exists=" + std::string(parentExists ? "yes" : "no") +
+        what = "finalize";
+        return errno;
+    }
+    return 0;
+}
+#endif
+
+void copy_out_atomic(Iso &iso, Uint64 offset, Uint64 size, const std::string &path, std::vector<Uint8> &buf) {
+#ifdef BT3_ANDROID
+    sPerf.files++;
+    {
+        Timed t(sPerf.check);
+        if (file_matches(path, size)) {
+            return;
+        }
+    }
+    // The archive directory is verified once before its entries are extracted.
+#endif
+    const std::string part = path + ".part";
+#ifdef BT3_ANDROID
+    for (int attempt = 1;; attempt++) {
+        const char *what = "";
+        const int e = write_entry(iso, offset, size, path, part, buf, what);
+        if (e == 0) {
+            sPerf.bytes += size;
+            return;
+        }
+        struct stat info;
+        const size_t slash = path.find_last_of('/');
+        const bool parentExists = slash != std::string::npos &&
+                                  stat(path.substr(0, slash).c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+        const bool tempExists = stat(part.c_str(), &info) == 0;
+        say("[diag] Failed to " + std::string(what) + " " + path + ": attempt=" + std::to_string(attempt) +
+            ", temp_exists=" + (tempExists ? "yes" : "no") + ", parent_exists=" + (parentExists ? "yes" : "no") +
             ", errno=" + std::to_string(e) + " (" + strerror(e) + ")");
         unlink(part.c_str());
-        throw Stop{"Could not finalize " + path + ". Android rename error " +
-                   std::to_string(e) + ": " + strerror(e)};
+        // "No such file" with the folder still there: write the whole entry again, a limited number of times.
+        // A missing folder is never recreated: the files already in it are gone.
+        if (e == ENOENT && parentExists && attempt < 3) {
+            sPerf.retries++;
+            SDL_Delay(50 * attempt);
+            continue;
+        }
+        std::string why = "Could not " + std::string(what) + " " + (strcmp(what, "finalize") == 0 ? path : part) +
+                          ". Android error " + std::to_string(e) + ": " + strerror(e);
+        if (!parentExists) {
+            why += ". Its folder disappeared during the extraction.";
+        }
+        throw Stop{why};
     }
-    return;
 #else
     SDL_IOStream *out = SDL_IOFromFile(part.c_str(), "wb");
     if (out == NULL) {
@@ -486,6 +591,16 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
     check_android_space(root, data, iso, take);
     say("[diag] Storage preflight completed.");
 #endif
+#ifdef BT3_ANDROID
+    say("[perf] game data storage: " + filesystem_of(root));
+    if (!sDiagnosticPath.empty()) {
+        say("[perf] shared app storage (this log): " +
+            filesystem_of(sDiagnosticPath.substr(0, sDiagnosticPath.rfind('/'))));
+    }
+    std::vector<std::pair<std::string, Uint64>> expected; // every output file and its size, checked at the end
+    const Uint64 started = SDL_GetTicksNS();
+    perf_reset();
+#endif
     say("[diag] Allocating 1 MiB extraction buffer.");
     std::vector<Uint8> buf(1 << 20);
     say("[diag] Extraction buffer ready.");
@@ -508,6 +623,9 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
             std::string out = data + "disc/" + u; // upper case, as the game asks for them
             SDL_CreateDirectory(out.substr(0, out.rfind('/')).c_str());
             copy_out_atomic(iso, f->offset, f->size, out, buf);
+#ifdef BT3_ANDROID
+            expected.emplace_back(out, f->size);
+#endif
             files++;
             progress(f->size);
             continue;
@@ -535,20 +653,47 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
         iso.read(f->offset + 8, table.data(), table.size() * 4);
         say(std::string("[diag] AFS table loaded: ") + f->path);
         Uint64 inArchive = 0;
+#ifdef BT3_ANDROID
+        perf_reset();
+#endif
         for (Uint32 i = 0; i < count; i++) {
-            if ((i % 64) == 0) say(std::string("[diag] AFS entry ") + std::to_string(i) + "/" + std::to_string(count) + " in " + f->path);
+#ifdef BT3_ANDROID
+            if (i != 0 && (i % 500) == 0) perf_report(f->path, i, count, dir);
+#endif
             char name[32];
             snprintf(name, sizeof(name), "%05u.bin", i);
             if ((Uint64)table[i * 2] + table[i * 2 + 1] > f->size) {
                 throw Stop{"An archive on the disc (" + f->path + ") is damaged."};
             }
             copy_out_atomic(iso, f->offset + table[i * 2], table[i * 2 + 1], dir + name, buf);
+#ifdef BT3_ANDROID
+            expected.emplace_back(dir + name, table[i * 2 + 1]);
+#endif
             files++;
             inArchive += table[i * 2 + 1];
             progress(table[i * 2 + 1]);
         }
+#ifdef BT3_ANDROID
+        perf_report(f->path, count, count, dir);
+#endif
         progress(f->size > inArchive ? f->size - inArchive : 0); // the archive's table and padding
     }
+#ifdef BT3_ANDROID
+    // The installation is marked complete only if every file is there with its full size.
+    say("[diag] Verifying " + std::to_string(expected.size()) + " extracted files.");
+    const Uint64 verifying = SDL_GetTicksNS();
+    for (const auto &file : expected) {
+        if (!file_matches(file.first, file.second)) {
+            throw Stop{"Verification failed: " + file.first + " is missing or has the wrong size."};
+        }
+        check_cancel();
+    }
+    const Uint64 finished = SDL_GetTicksNS();
+    char summary[160];
+    snprintf(summary, sizeof(summary), "[perf] total: %u files verified in %.1f s; extraction and verification %.1f s",
+             (unsigned)expected.size(), (finished - verifying) / 1e9, (finished - started) / 1e9);
+    say(summary);
+#endif
     SDL_IOStream *m = SDL_IOFromFile(marker.c_str(), "wb");
     if (m == NULL) {
         throw Stop{"Could not create the installation marker in " + data + ". Check available storage and permissions."};
