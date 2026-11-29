@@ -20,8 +20,6 @@ public class GameActivity extends SDLActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        DiagnosticsManager.installCrashHandler(this);
-        DiagnosticsManager.startSession(this);
         DiagnosticsManager.record("Actividad del juego iniciada.");
         if (mLayout != null) { // (null when SDL's libraries could not be loaded: SDL shows why)
             mLayout.addView(new TouchControls(this), new ViewGroup.LayoutParams(
@@ -31,7 +29,7 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
-        DiagnosticsManager.finishSession("La actividad del juego se cerró normalmente.");
+        DiagnosticsManager.record("Actividad del juego cerrada.");
         super.onDestroy();
     }
 }
