@@ -36,7 +36,9 @@ final class TouchControls extends View {
 
     private final List<Control> controls = new ArrayList<>();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private boolean running, hidden;
+    private boolean running, hidden, controlsEnabled = true;
+    private float sizeScale = 1.0f;
+    private int opacity = 48;
 
     private final Control cross = button("X", 0), circle = button("O", 1), square = button("[]", 2), triangle = button("/\\", 3);
     private final Control select = button("SEL", 4), start = button("START", 6), l3 = button("L3", 7), r3 = button("R3", 8);
@@ -48,6 +50,11 @@ final class TouchControls extends View {
 
     TouchControls(Context context) {
         super(context);
+        android.content.SharedPreferences settings =
+                context.getSharedPreferences("dragonlr_game_settings", Context.MODE_PRIVATE);
+        controlsEnabled = settings.getBoolean("touch_visible", true);
+        sizeScale = Math.max(0.8f, Math.min(1.2f, settings.getInt("touch_size", 100) / 100.0f));
+        opacity = Math.max(20, Math.min(90, settings.getInt("touch_opacity", 48)));
         poll();
     }
 
@@ -69,10 +76,10 @@ final class TouchControls extends View {
         postDelayed(this::poll, 500);
     }
 
-    private static void place(Control c, float x, float y, float r) {
+    private void place(Control c, float x, float y, float r) {
         c.x = x;
         c.y = y;
-        c.r = r;
+        c.r = r * sizeScale;
     }
 
     @Override
@@ -103,7 +110,7 @@ final class TouchControls extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (!running) {
+        if (!running || !controlsEnabled) {
             return;
         }
         for (Control c : controls) {
@@ -111,11 +118,13 @@ final class TouchControls extends View {
                 continue;
             }
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(c.down ? 0x80FFFFFF : 0x30FFFFFF);
+            int alpha = Math.round(opacity * 255.0f / 100.0f);
+            paint.setColor(c.down ? (alpha << 24) | 0x00FFFFFF
+                    : (Math.round(alpha * 0.34f) << 24) | 0x00FFFFFF);
             canvas.drawCircle(c.x, c.y, c.r, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(3);
-            paint.setColor(0x90FFFFFF);
+            paint.setColor((alpha << 24) | 0x00FFFFFF);
             canvas.drawCircle(c.x, c.y, c.r, paint);
             paint.setStyle(Paint.Style.FILL);
             if (c.stick) {
@@ -135,7 +144,7 @@ final class TouchControls extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (!running) {
+        if (!running || !controlsEnabled) {
             return false; // the touch goes to SDL (the first start's screen)
         }
         int action = e.getActionMasked(), index = e.getActionIndex();
