@@ -744,6 +744,11 @@ static int vk_init(void) {
         }
     }
 #ifdef BT3_ANDROID
+    /* "bt3-vk:" every 60 frames: the GPU's own time (timestamps) and the parts of handing a frame to the driver
+       (port/android/patches). Setting gpu_frame_log=0 turns it off. */
+    if (Port_Setting("gpu_frame_log", 1) != 0) {
+        SDL_SetHint("BT3_VULKAN_FRAME_LOG", "1");
+    }
     {
         /* Android GPUs often omit optional Vulkan features that SDL enables by default.
            The game shaders do not use clip-distance or indirect-first-instance, and
@@ -1214,7 +1219,7 @@ static void vk_frame_end(void) {
     Uint32 sw = 0, sh = 0;
     int cur = -1, best = -1, bound = -1, i;
     bool acquired;
-    uint64_t sEndT[5];
+    uint64_t sEndT[6]; /* (the end of the frame in parts; [5]: the driver has it) */
     uint64_t uploadDetail[14] = {0}, uploadMark = 0;
     uint32_t uploadBytes = 0;
     int uploadItems = 0;
@@ -1351,7 +1356,6 @@ static void vk_frame_end(void) {
     copy = SDL_BeginGPUCopyPass(cmd);
     uploadDetail[1] = gpu_now() - uploadMark;
     uploadMark = gpu_now();
-    uploadMark = gpu_now();
     if (gsVertCount != 0 || gsVuVertCount != 0 || gsVuIdxCount != 0) {
         const uint32_t vuVertOffset = MAX_VERTS * sizeof(Vtx);
         const uint32_t vuIdxOffset = vuVertOffset + MAX_VU_VERTS * 48;
@@ -1402,10 +1406,11 @@ static void vk_frame_end(void) {
             }
             uploadDetail[12] = gpu_now() - geomStep;
         } else {
-            fprintf(stderr, "bt3: geometry upload map failed: %s\\n", SDL_GetError());
+            fprintf(stderr, "bt3: geometry upload map failed: %s\n", SDL_GetError());
         }
     }
     uploadDetail[13] = gpu_now() - uploadMark;
+    uploadMark = gpu_now(); /* (the textures' own parts from here) */
     if (sPendingCount != 0) {
         /* The frame's textures through one upload buffer, each level at its own offset (16-byte aligned), mapped
            once: a buffer made, mapped and let go for every level (a pack's picture has up to 11) cost the frame
@@ -2135,6 +2140,7 @@ static void vk_frame_end(void) {
         submitNs = gpu_now() - submitT0;
         { extern void Port_LagMark(int what); Port_LagMark('S'); }
     }
+    sEndT[5] = gpu_now(); /* before the lines below are written: "handing over" is the submit, not the log */
     if (apiLog && gGsFrame % 30 == 0) {
         static const char *apiNames[8] = {"pipeline", "sampler", "vu-uniform", "fu-uniform", "draw", "dynamic", "vertex-buffer", "render-pass"};
         int k;
@@ -2161,7 +2167,7 @@ static void vk_frame_end(void) {
 #endif
         }
         if (limit > 0 && !gDrawLogged && gDrawStartNs != 0) {
-            uint64_t now = gpu_now(), total = now - gDrawStartNs;
+            uint64_t now = gpu_now(), total = sEndT[5] - gDrawStartNs;
             int sample = !GS_VERBOSE_ENABLED || gGsFrame % 30 == 0, report = sample && total >= (uint64_t)limit * 1000000ull;
 #ifdef BT3_ANDROID
             /* a stutter between two samples: 80 ms or more, at most one line a second */
@@ -2179,7 +2185,7 @@ static void vk_frame_end(void) {
                                 "images made %u (%.1f ms) and %u spares taken, released %u, uploaded %u KB\n",
                         gGsFrame, (double)total / 1e6, (double)walk / 1e6, (double)gDrawVuNs / 1e6, (double)gDrawXferNs / 1e6, (double)gDrawLookNs / 1e6, gDrawNewTex, (double)gDrawTexNs / 1e6, (double)gDrawPipeNs / 1e6,
                         (double)(sEndT[1] - sEndT[0]) / 1e6, (double)(sEndT[2] - sEndT[1]) / 1e6, (double)(sEndT[3] - sEndT[2]) / 1e6,
-                        (double)(sEndT[4] - sEndT[3]) / 1e6, (double)(now - sEndT[4]) / 1e6, gDrawImgMade, (double)gDrawImgNs / 1e6, gDrawImgPooled, gDrawImgFreed,
+                        (double)(sEndT[4] - sEndT[3]) / 1e6, (double)(sEndT[5] - sEndT[4]) / 1e6, gDrawImgMade, (double)gDrawImgNs / 1e6, gDrawImgPooled, gDrawImgFreed,
                         (unsigned)(gDrawUpBytes / 1024));
                 fprintf(stderr, "upload-detail: frame %u items %d bytes %u KB; acquire %.2f ms, begin %.2f, geom-map %.2f, geom-memcpy %.2f, geom-unmap %.2f, geom-enqueue %.2f, geom-total %.2f, transfer-create %.2f, map %.2f, memcpy %.2f, enqueue %.2f, unmap %.2f, framebuffer %.2f, end-copy %.2f ms\n",
                         gGsFrame, uploadItems, uploadBytes / 1024,
@@ -2201,12 +2207,11 @@ static void vk_frame_end(void) {
     {   /* BT3_GS_VERBOSE: once a second, where the end of the frame spends its time */
         static uint64_t sum[5];
         static int count;
-        uint64_t now = gpu_now();
         sum[0] += sEndT[1] - sEndT[0];
         sum[1] += sEndT[2] - sEndT[1];
         sum[2] += sEndT[3] - sEndT[2];
         sum[3] += sEndT[4] - sEndT[3];
-        sum[4] += now - sEndT[4];
+        sum[4] += sEndT[5] - sEndT[4];
         if (++count == 60) {
             if (GS_VERBOSE_ENABLED) {
                 fprintf(stderr, "time:   of ending the frame: uploads %.2f ms, issuing the draws %.2f, waiting for the screen's buffer %.2f, "
