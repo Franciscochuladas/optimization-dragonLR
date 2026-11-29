@@ -332,11 +332,25 @@ void copy_out_atomic(Iso &iso, Uint64 offset, Uint64 size, const std::string &pa
         SDL_RemovePath(part.c_str());
         throw Stop{"Could not finish writing " + part + ". Is the disk full?"};
     }
+#ifdef BT3_ANDROID
+    // POSIX rename is atomic on the same filesystem and replaces an existing destination.
+    // Do not delete the previous file first: if the rename fails, keep the last valid copy.
+    errno = 0;
+    if (rename(part.c_str(), path.c_str()) != 0) {
+        const int renameError = errno;
+        say("[diag] Atomic rename failed: " + part + " -> " + path +
+            "; errno=" + std::to_string(renameError) + " (" + strerror(renameError) + ")");
+        SDL_RemovePath(part.c_str());
+        throw Stop{"Could not finalize " + path + ". Android rename error " +
+                   std::to_string(renameError) + ": " + strerror(renameError)};
+    }
+#else
     SDL_RemovePath(path.c_str());
     if (!SDL_RenamePath(part.c_str(), path.c_str())) {
         SDL_RemovePath(part.c_str());
         throw Stop{"Could not finalize " + path + ". Check available storage and permissions."};
     }
+#endif
 }
 
 // "@step k n Title": the steps of this run are numbered as the window lists them (setup.cpp, reset_rows).
