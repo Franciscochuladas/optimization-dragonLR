@@ -657,7 +657,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void showSettingsPanel(int category) {
-        if (menuScreen != 4 || category < 1 || category > 5 || currentMenuRoot == null) return;
+        if (menuScreen != 4 || category < 1 || category > 7 || currentMenuRoot == null) return;
         if (activeSidePanel != null) currentMenuRoot.removeView(activeSidePanel);
         activePanel = category;
         FrameLayout panelRoot = new FrameLayout(this);
@@ -680,12 +680,15 @@ public class LauncherActivity extends Activity {
         panelRoot.addView(scroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        String title = category == 1 ? "PANTALLA" : category == 2 ? "SONIDO"
-                : category == 3 ? "CONTROLES" : category == 4 ? "RENDIMIENTO" : "IDIOMA";
-        String subtitle = category == 1 ? "Configura la imagen, el encuadre y la presentación del juego."
-                : category == 2 ? "Controla por separado cada grupo de sonido."
-                : category == 3 ? "Personaliza los controles táctiles de la pantalla."
-                : category == 4 ? "Ajustes para equilibrar fluidez y calidad visual."
+        String title = category == 1 ? "PANTALLA" : category == 2 ? "EFECTOS"
+                : category == 3 ? "SONIDO" : category == 4 ? "CONTROLES"
+                : category == 5 ? "RENDIMIENTO" : category == 6 ? "INTERFAZ" : "IDIOMA";
+        String subtitle = category == 1 ? "Resolución, proporción de imagen y sincronización."
+                : category == 2 ? "Activa, desactiva y ajusta los efectos gráficos del juego."
+                : category == 3 ? "Controla por separado cada grupo de sonido."
+                : category == 4 ? "Personaliza los controles táctiles de la pantalla."
+                : category == 5 ? "Ajustes para equilibrar fluidez y calidad visual."
+                : category == 6 ? "Configura el HUD, los menús y los elementos de la interfaz."
                 : "Selecciona un idioma instalado para los textos del juego.";
         content.addView(createPanelText(title, 23, HIGHLIGHT_COLOR),
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
@@ -697,14 +700,8 @@ public class LauncherActivity extends Activity {
             addAspectOptions(content);
             addEngineToggle(content, "Filtrado 2D suave", "smooth_2d", 1);
             addEngineToggle(content, "Sincronización vertical (V-Sync)", "vsync", 0);
-            addEngineChoice(content, "Estilo del HUD", "hud_layout", 0,
-                    new int[] {0, 1, 2},
-                    new String[] {"En los bordes", "Barras de vida extendidas", "Centrado · estilo 4:3"});
-            addMenuLayoutOptions(content);
-            addEngineChoice(content, "Barras laterales", "side_bars", 0,
-                    new int[] {0, 1, 2},
-                    new String[] {"Negras", "Borde", "Paneles de personajes"});
-            addSettingNote(content, "Efectos gráficos (también disponibles en el apartado Effects del menú interno)");
+            addSettingNote(content, "Android mantiene el juego en pantalla completa e inmersiva.");
+        } else if (category == 2) {
             addEngineBitToggle(content, "Contorno", 1);
             addEngineBitToggle(content, "Tinte translúcido", 2);
             addEngineBitToggle(content, "Tinte de profundidad", 4);
@@ -715,20 +712,20 @@ public class LauncherActivity extends Activity {
             addEngineSlider(content, "Intensidad del resplandor", "glow", 60, 0, 200, "%");
             addEngineSlider(content, "Intensidad del brillo", "glare", 60, 0, 200, "%");
             addEngineToggle(content, "Desenfoque de escenario nítido", "sharp_blur", 1);
-            addSettingNote(content, "La relación de aspecto cambia el encuadre de los combates. Android mantiene el juego en pantalla completa e inmersiva.");
-        } else if (category == 2) {
+            addSettingNote(content, "Estas opciones corresponden al apartado Effects del menú interno. Los cambios se guardan en la configuración compartida del motor.");
+        } else if (category == 3) {
             addEngineSlider(content, "Música", "music", 100, 0, 200, "%");
             addEngineSlider(content, "Efectos", "effects", 100, 0, 200, "%");
             addEngineSlider(content, "Voces", "voices", 100, 0, 200, "%");
             addEngineSlider(content, "Sonidos del escenario", "stage_sounds", 100, 0, 200, "%");
             addEngineToggle(content, "La música sigue la velocidad del juego", "music_follows_speed", 0);
             addSettingNote(content, "Los niveles usan la misma escala de 0 a 200% que el menú interno, apartado Audio.");
-        } else if (category == 3) {
+        } else if (category == 4) {
             addPreferenceToggle(content, "Mostrar controles táctiles", "touch_visible", true);
             addPreferenceSlider(content, "Tamaño de botones", "touch_size", 100, 80, 120, "%");
             addPreferenceSlider(content, "Opacidad", "touch_opacity", 48, 20, 90, "%");
             addSettingNote(content, "Estos ajustes son exclusivos de la pantalla táctil. Las asignaciones del mando físico y la vibración se configuran en el menú interno, apartado Controls.");
-        } else if (category == 4) {
+        } else if (category == 5) {
             addEngineToggle(content, "Salto de fotogramas", "frame_skip", 1);
             addEngineChoice(content, "Renderizador", "gpu_api", 0,
                     new int[] {0, 1}, new String[] {"Vulkan (recomendado)", "OpenGL ES"});
@@ -736,13 +733,22 @@ public class LauncherActivity extends Activity {
                     new int[] {0, 1, 2, 3},
                     new String[] {"Desactivado · 30 imágenes", "60 imágenes", "120 imágenes", "240 imágenes"});
             addSettingNote(content, "Son opciones del apartado Video del menú interno. El renderizador y el movimiento fluido pueden requerir reiniciar el juego; el movimiento fluido puede aumentar la carga y la latencia.");
+        } else if (category == 6) {
+            addEngineChoice(content, "Estilo del HUD", "hud_layout", 0,
+                    new int[] {0, 1, 2},
+                    new String[] {"En los bordes", "Barras de vida extendidas", "Centrado · estilo 4:3"});
+            addMenuLayoutOptions(content);
+            addEngineChoice(content, "Barras laterales", "side_bars", 0,
+                    new int[] {0, 1, 2},
+                    new String[] {"Negras", "Borde", "Paneles de personajes"});
+            addSettingNote(content, "Las opciones avanzadas de fuentes y tipografías permanecen en el apartado UI del menú interno porque dependen del catálogo de fuentes nativo.");
         } else {
             String current = readEngineSettings().get("menu_lang");
             if (current == null) current = "en";
             else current = current.replace("\"", "");
             final String selectedLocale = current;
             addPanelAction(content, (current.equals("en") ? "✓  " : "") + "English (original)", true,
-                    () -> { saveEngineTextSetting("menu_lang", "en"); showSettingsPanel(5); });
+                    () -> { saveEngineTextSetting("menu_lang", "en"); showSettingsPanel(7); });
             List<String[]> languages = availableUiLanguages();
             if (languages.isEmpty()) {
                 addSettingNote(content, "No se encontraron paquetes de idioma adicionales en la instalación seleccionada. Puedes instalar traducciones compatibles en translations/ui.");
@@ -750,7 +756,7 @@ public class LauncherActivity extends Activity {
                 for (String[] language : languages) {
                     final String locale = language[0], name = language[1];
                     addPanelAction(content, (selectedLocale.equals(locale) ? "✓  " : "") + name, true,
-                            () -> { saveEngineTextSetting("menu_lang", locale); showSettingsPanel(5); });
+                            () -> { saveEngineTextSetting("menu_lang", locale); showSettingsPanel(7); });
                 }
             }
             addPreferenceToggle(content, "Mostrar selector de idioma al iniciar", "language_prompt_always", false);
@@ -767,9 +773,11 @@ public class LauncherActivity extends Activity {
     private void showSettingsMenu() {
         FrameLayout root = createMenuRoot(true);
         addMenuOption(currentMenuColumn, "Pantalla", true);
+        addMenuOption(currentMenuColumn, "Efectos", true);
         addMenuOption(currentMenuColumn, "Sonido", true);
         addMenuOption(currentMenuColumn, "Controles", true);
         addMenuOption(currentMenuColumn, "Rendimiento", true);
+        addMenuOption(currentMenuColumn, "Interfaz", true);
         addMenuOption(currentMenuColumn, "Idioma", true);
         currentMenuRoot = root;
         menuScreen = 4;
@@ -1022,10 +1030,12 @@ public class LauncherActivity extends Activity {
             transitionToAdvancedMenu();
         } else if (menuScreen == 4) {
             if ("Pantalla".contentEquals(option.getText())) showSettingsPanel(1);
-            else if ("Sonido".contentEquals(option.getText())) showSettingsPanel(2);
-            else if ("Controles".contentEquals(option.getText())) showSettingsPanel(3);
-            else if ("Rendimiento".contentEquals(option.getText())) showSettingsPanel(4);
-            else if ("Idioma".contentEquals(option.getText())) showSettingsPanel(5);
+            else if ("Efectos".contentEquals(option.getText())) showSettingsPanel(2);
+            else if ("Sonido".contentEquals(option.getText())) showSettingsPanel(3);
+            else if ("Controles".contentEquals(option.getText())) showSettingsPanel(4);
+            else if ("Rendimiento".contentEquals(option.getText())) showSettingsPanel(5);
+            else if ("Interfaz".contentEquals(option.getText())) showSettingsPanel(6);
+            else if ("Idioma".contentEquals(option.getText())) showSettingsPanel(7);
         } else if (menuScreen == 3) {
             if ("Info".contentEquals(option.getText())) showSidePanel(3);
             else if ("Debug".contentEquals(option.getText())) showSidePanel(4);
