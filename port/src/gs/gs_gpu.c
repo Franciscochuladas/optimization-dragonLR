@@ -1823,18 +1823,31 @@ static void vk_frame_end(void) {
             SDL_BindGPUFragmentSamplers(pass, 0, &one, 1);
             stat[3]++;
         }
-        memset(&fu, 0, sizeof(fu));
-        memcpy(fu.mode, d->mode, sizeof(fu.mode));
-        memcpy(fu.misc, d->misc, sizeof(fu.misc));
-        memcpy(fu.rect, d->rect, sizeof(fu.rect));
-        memcpy(fu.orig, d->orig, sizeof(fu.orig));
-        fu.extra[0] = d->vu ? (gsVuUni[d->uniform].misc[2] > 0.0f ? gsVuUni[d->uniform].misc[2] : 0.0f) : gsZMax;
-        fu.extra[1] = (sPipes[d->pipeline].key & (1u << 9)) ? 1.0f : 0.0f; /* the source scaled by its alpha */
-        if (!haveFu || memcmp(&fu, &lastFu, sizeof(fu)) != 0) {
-            SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
-            stat[4]++;
-            memcpy(&lastFu, &fu, sizeof(fu));
-            haveFu = 1;
+        {
+            /* Compare the recorded draw directly with the last uniform first. Most adjacent draws share these
+               values; do not clear and rebuild an 80-byte structure on every draw just to discover that. Keep
+               the comparisons byte-exact (including signed zero / NaN payloads), as the old whole-struct test. */
+            float extra0 = d->vu ? (gsVuUni[d->uniform].misc[2] > 0.0f ? gsVuUni[d->uniform].misc[2] : 0.0f) : gsZMax;
+            float extra1 = (sPipes[d->pipeline].key & (1u << 9)) ? 1.0f : 0.0f;
+            int same = haveFu && memcmp(d->mode, lastFu.mode, sizeof(d->mode)) == 0 &&
+                       memcmp(d->misc, lastFu.misc, sizeof(d->misc)) == 0 &&
+                       memcmp(d->rect, lastFu.rect, sizeof(d->rect)) == 0 &&
+                       memcmp(d->orig, lastFu.orig, sizeof(d->orig)) == 0 &&
+                       memcmp(&extra0, &lastFu.extra[0], sizeof(extra0)) == 0 &&
+                       memcmp(&extra1, &lastFu.extra[1], sizeof(extra1)) == 0;
+            if (!same) {
+                memset(&fu, 0, sizeof(fu));
+                memcpy(fu.mode, d->mode, sizeof(fu.mode));
+                memcpy(fu.misc, d->misc, sizeof(fu.misc));
+                memcpy(fu.rect, d->rect, sizeof(fu.rect));
+                memcpy(fu.orig, d->orig, sizeof(fu.orig));
+                fu.extra[0] = extra0;
+                fu.extra[1] = extra1;
+                SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
+                stat[4]++;
+                memcpy(&lastFu, &fu, sizeof(fu));
+                haveFu = 1;
+            }
         }
         if (d->blendc != lastBlend) {
             bc.r = bc.g = bc.b = bc.a = d->blendc;
