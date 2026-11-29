@@ -1184,6 +1184,50 @@ public class LauncherActivity extends Activity {
         showSidePanel(2);
     }
 
+    // Once an installation is complete, its source ISO is no longer needed by the game.
+    // Older versions retained a second 3-4 GB copy in files/library.
+    private void cleanupRedundantIsoCopies() {
+        File external = getExternalFilesDir(null);
+        if (external == null) return;
+        File libraryDir = new File(external, "library");
+        JSONArray entries = readLibrary();
+        boolean changed = false;
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry == null) continue;
+            String folder = entry.optString("folder", "");
+            if (folder.isEmpty()) continue;
+            File installed = new File(new File(new File(getFilesDir(), "gamedata"), folder), ".installed");
+            if (!installed.isFile()) continue;
+            String sourcePath = entry.optString("path", "");
+            if (!sourcePath.isEmpty()) {
+                try {
+                    File source = new File(sourcePath).getCanonicalFile();
+                    File allowedDir = libraryDir.getCanonicalFile();
+                    if (source.getParentFile() != null
+                            && source.getParentFile().equals(allowedDir)
+                            && source.isFile()) {
+                        if (source.delete()) {
+                            DiagnosticsManager.record("ISO original eliminada tras verificar la instalación: "
+                                    + source.getName());
+                        } else {
+                            DiagnosticsManager.record("No se pudo eliminar la ISO original redundante: "
+                                    + source.getName());
+                        }
+                    }
+                } catch (Exception error) {
+                    DiagnosticsManager.record("No se pudo verificar la ruta de una ISO antigua: "
+                            + error.getMessage());
+                }
+                entry.remove("path");
+                changed = true;
+            }
+        }
+        if (changed) {
+            libraryPrefs().edit().putString(PREF_LIBRARY_JSON, entries.toString()).apply();
+        }
+    }
+
     private void selectLibraryEntry(String folder) {
         if (isoExtracting) return;
         libraryPrefs().edit().putString(PREF_SELECTED_FOLDER, folder).apply();
@@ -1389,9 +1433,13 @@ public class LauncherActivity extends Activity {
                         JSONArray entries = readLibrary();
                         JSONObject entry = new JSONObject();
                         entry.put("name", originalName);
-                        entry.put("path", iso.getAbsolutePath());
                         entry.put("folder", folder);
                         entries.put(entry);
+                        // The extracted game data is the installed copy; keep no second ISO-sized copy.
+                        if (iso.isFile() && !iso.delete()) {
+                            DiagnosticsManager.record("No se pudo eliminar la ISO temporal tras extraer: "
+                                    + iso.getName());
+                        }
                         libraryPrefs().edit()
                                 .putString(PREF_LIBRARY_JSON, entries.toString())
                                 .putString(PREF_SELECTED_FOLDER, folder)
@@ -1517,6 +1565,7 @@ public class LauncherActivity extends Activity {
                 getAssets(), "fonts/Barge-Black.otf");
         applyImmersiveMode();
         DiagnosticsManager.importNativeLog(this);
+        cleanupRedundantIsoCopies();
         showMainMenu();
     }
 
