@@ -551,6 +551,10 @@ static int pipeline_create(uint32_t key, int remember) {
     ci.primitive_type = topo == 0 ? SDL_GPU_PRIMITIVETYPE_TRIANGLELIST : topo == 1 ? SDL_GPU_PRIMITIVETYPE_LINELIST : SDL_GPU_PRIMITIVETYPE_POINTLIST;
     ci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     ci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+#ifdef BT3_ANDROID
+    /* Android compatibility mode disables Vulkan depthClamp; clip the 0..1 GS depth range instead. */
+    ci.rasterizer_state.enable_depth_clip = true;
+#endif
     ci.depth_stencil_state.enable_depth_test = true;
     ci.depth_stencil_state.enable_depth_write = zwrite;
     ci.depth_stencil_state.compare_op = ztst == 0 ? SDL_GPU_COMPAREOP_NEVER : ztst == 1 ? SDL_GPU_COMPAREOP_ALWAYS :
@@ -687,9 +691,9 @@ static int vk_init(void) {
     }
     {
         int n = SDL_GetNumGPUDrivers();
-        fprintf(stderr, "bt3: SDL GPU drivers available: %d\\n", n);
+        fprintf(stderr, "bt3: SDL GPU drivers available: %d\n", n);
         for (i = 0; i < n; ++i) {
-            fprintf(stderr, "bt3: SDL GPU driver %d: %s\\n", i, SDL_GetGPUDriver(i));
+            fprintf(stderr, "bt3: SDL GPU driver %d: %s\n", i, SDL_GetGPUDriver(i));
         }
     }
 #ifdef BT3_ANDROID
@@ -699,7 +703,7 @@ static int vk_init(void) {
            depth is kept inside 0..1 by the GS vertex transform. */
         SDL_PropertiesID props = SDL_CreateProperties();
         if (props == 0) {
-            fprintf(stderr, "bt3: Vulkan properties creation failed: %s\\n", SDL_GetError());
+            fprintf(stderr, "bt3: Vulkan properties creation failed: %s\n", SDL_GetError());
             return 0;
         }
         SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
@@ -719,26 +723,26 @@ static int vk_init(void) {
     if (sDev == NULL) {
         /* Keep this separate from window claiming: passing a NULL device to
            SDL_ClaimWindowForGPUDevice only reports the secondary "Invalid GPU device". */
-        fprintf(stderr, "bt3: Vulkan device creation failed: %s\\n", SDL_GetError());
+        fprintf(stderr, "bt3: Vulkan device creation failed: %s\n", SDL_GetError());
         return 0;
     }
-    fprintf(stderr, "bt3: Vulkan GPU device created successfully (driver: %s)\\n", SDL_GetGPUDeviceDriver(sDev));
+    fprintf(stderr, "bt3: Vulkan GPU device created successfully (driver: %s)\n", SDL_GetGPUDeviceDriver(sDev));
     sShadowStencil = SDL_GPUTextureSupportsFormat(sDev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT,
         SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
     sDepthFormat = sShadowStencil ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     if (!sShadowStencil) {
-        fprintf(stderr, "bt3: shadow stencil unavailable; flat shadows may show overlapping model parts\\n");
+        fprintf(stderr, "bt3: shadow stencil unavailable; flat shadows may show overlapping model parts\n");
     }
     sWindow = GsDraw_WindowCreate(0); /* the shared window: shape, display and full screen decided there */
     if (sWindow == NULL) {
-        fprintf(stderr, "bt3: Vulkan window creation failed: %s\\n", SDL_GetError());
+        fprintf(stderr, "bt3: Vulkan window creation failed: %s\n", SDL_GetError());
         return 0;
     }
     if (!SDL_ClaimWindowForGPUDevice(sDev, sWindow)) {
-        fprintf(stderr, "bt3: Vulkan could not claim window: %s\\n", SDL_GetError());
+        fprintf(stderr, "bt3: Vulkan could not claim window: %s\n", SDL_GetError());
         return 0;
     }
-    fprintf(stderr, "bt3: Vulkan window claimed successfully\\n");
+    fprintf(stderr, "bt3: Vulkan window claimed successfully\n");
     /* The game paces itself at 30 frames per second; waiting for the display's own refresh on top of that
        (VSYNC) costs up to a refresh period per frame. Prefer MAILBOX (no tearing, no wait), then IMMEDIATE. */
     vsync_apply(Port_Setting("vsync", 0)); /* (the setting "V-sync" asks for the wait all the same) */
