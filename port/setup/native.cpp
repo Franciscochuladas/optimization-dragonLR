@@ -312,25 +312,7 @@ void copy_out_atomic(Iso &iso, Uint64 offset, Uint64 size, const std::string &pa
     if (file_matches(path, size)) {
         return;
     }
-    // Verify/create the destination directory explicitly. SDL_CreateDirectory's
-    // return value was previously ignored, which could hide the real failure.
-    const size_t slash = path.find_last_of('/');
-    if (slash != std::string::npos) {
-        const std::string parent = path.substr(0, slash);
-        struct stat parentInfo;
-        if (stat(parent.c_str(), &parentInfo) != 0) {
-            if (mkdir(parent.c_str(), 0777) != 0 && errno != EEXIST) {
-                const int e = errno;
-                throw Stop{"Could not create extraction folder " + parent +
-                           ". Android error " + std::to_string(e) + ": " + strerror(e)};
-            }
-        }
-        if (stat(parent.c_str(), &parentInfo) != 0 || !S_ISDIR(parentInfo.st_mode)) {
-            const int e = errno;
-            throw Stop{"Extraction folder is missing or is not a directory: " + parent +
-                       ". Android error " + std::to_string(e) + ": " + strerror(e)};
-        }
-    }
+    // The archive directory is verified once before its entries are extracted.
 #endif
     const std::string part = path + ".part";
 #ifdef BT3_ANDROID
@@ -366,14 +348,6 @@ void copy_out_atomic(Iso &iso, Uint64 offset, Uint64 size, const std::string &pa
         unlink(part.c_str());
         throw Stop{"Could not close temporary file " + part +
                    ". Android error " + std::to_string(e) + ": " + strerror(e)};
-    }
-    struct stat tempInfo;
-    if (stat(part.c_str(), &tempInfo) != 0 || (Uint64)tempInfo.st_size != size) {
-        const int e = errno;
-        unlink(part.c_str());
-        throw Stop{"Temporary extraction file is missing or incomplete: " + part +
-                   ". Expected " + std::to_string(size) + " bytes; Android error " +
-                   std::to_string(e) + ": " + strerror(e)};
     }
     errno = 0;
     if (rename(part.c_str(), path.c_str()) != 0) {
@@ -542,6 +516,14 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
         Uint8 head[8];
         Uint32 count;
         SDL_CreateDirectory(dir.c_str());
+#ifdef BT3_ANDROID
+        struct stat archiveDirInfo;
+        if (stat(dir.c_str(), &archiveDirInfo) != 0 || !S_ISDIR(archiveDirInfo.st_mode)) {
+            const int e = errno;
+            throw Stop{"Could not prepare extraction folder " + dir +
+                       ". Android error " + std::to_string(e) + ": " + strerror(e)};
+        }
+#endif
         iso.read(f->offset, head, 8);
         memcpy(&count, head + 4, 4);
         if (memcmp(head, "AFS\0", 4) != 0 || (Uint64)count * 8 + 8 > f->size) {
