@@ -1069,7 +1069,7 @@ static void frame_end(void) {
             if ((float)sw > (float)sh * want) { w = (int)((float)sh * want + 0.5f); } else { h = (int)((float)sw / want + 0.5f); }
             dx = (sw - w) / 2;
             dy = (sh - h) / 2;
-            if (GS_VERBOSE_ENABLED) {
+            if (getenv("BT3_GS_VERBOSE") != NULL) {
                 int ww, wh;
                 SDL_GetWindowSize(sWindow, &ww, &wh);
                 fprintf(stderr, "gl: present window %dx%d pixels %dx%d aspect %d -> picture %dx%d at (%d,%d)\n", ww, wh, sw, sh, Port_AspectMilli(), w, h, dx, dy);
