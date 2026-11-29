@@ -360,27 +360,30 @@ public class LauncherActivity extends Activity {
             hintParams.topMargin = dp(12);
             content.addView(hint, hintParams);
         } else if (panel == 3) {
+            addPanelAction(content, "COPIAR INFORMACION", true,
+                    () -> copyText("Información del dispositivo", DiagnosticsManager.deviceInfo(this)));
+            addPanelAction(content, "ACTUALIZAR INFORMACION", true,
+                    () -> refreshSidePanel(3));
             TextView info = createPanelText(DiagnosticsManager.deviceInfo(this), 12, Color.LTGRAY);
             info.setTypeface(Typeface.create("monospace", Typeface.NORMAL));
             content.addView(info, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         } else if (panel == 4) {
-            android.app.ActivityManager manager =
-                    (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
-            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
-            if (manager != null) manager.getMemoryInfo(memory);
-            addPanelAction(content, "DIAGNOSTICO DEL JUEGO", false, null);
-            TextView debug = createPanelText(
-                    "RAM disponible: " + String.format(java.util.Locale.getDefault(), "%.2f GB", memory.availMem / 1073741824.0)
-                    + "\nRAM total: " + String.format(java.util.Locale.getDefault(), "%.2f GB", memory.totalMem / 1073741824.0)
-                    + "\nFPS: requiere telemetría del renderizador nativo."
-                    + "\nVelocidad del juego: requiere telemetría del motor."
-                    + "\nLos errores y la salida nativa se guardan en Historial.",
+            addPanelAction(content, "DIAGNOSTICO DEL JUEGO", true,
+                    this::showDiagnosticReport);
+            addPanelAction(content, "ACTUALIZAR DATOS", true,
+                    () -> refreshSidePanel(4));
+            addPanelAction(content, "ABRIR HISTORIAL", true,
+                    () -> showSidePanel(5));
+            TextView debug = createPanelText(buildDebugReport(),
                     12, Color.LTGRAY);
             debug.setTypeface(Typeface.create("monospace", Typeface.NORMAL));
             content.addView(debug, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         } else if (panel == 5) {
+            addPanelAction(content, "ACTUALIZAR HISTORIAL", true,
+                    () -> refreshSidePanel(5));
+            DiagnosticsManager.importNativeLog(this);
             File[] logs = DiagnosticsManager.listLogs(this);
             if (logs.length == 0) {
                 TextView empty = createPanelText("Todavía no hay registros guardados.", 12, Color.LTGRAY);
@@ -432,6 +435,56 @@ public class LauncherActivity extends Activity {
                             .setDuration(TRANSITION_IN_DURATION)
                             .withEndAction(() -> transitioning = false).start();
                 }).start();
+    }
+
+    private void copyText(String label, String value) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            Toast.makeText(this, "No se pudo acceder al portapapeles.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, value));
+        Toast.makeText(this, "Información copiada.", Toast.LENGTH_SHORT).show();
+    }
+
+    private String buildDebugReport() {
+        android.app.ActivityManager manager =
+                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        if (manager != null) manager.getMemoryInfo(memory);
+        android.os.Debug.MemoryInfo processMemory = new android.os.Debug.MemoryInfo();
+        android.os.Debug.getMemoryInfo(processMemory);
+        Runtime runtime = Runtime.getRuntime();
+        return "=== ESTADO DEL DISPOSITIVO ===\\n"
+                + "RAM disponible: " + String.format(java.util.Locale.getDefault(), "%.2f GB", memory.availMem / 1073741824.0)
+                + "\\nRAM total: " + String.format(java.util.Locale.getDefault(), "%.2f GB", memory.totalMem / 1073741824.0)
+                + "\\nMemoria PSS de la app: " + processMemory.getTotalPss() / 1024 + " MB"
+                + "\\nHeap usado por Java: " + (runtime.totalMemory() - runtime.freeMemory()) / 1048576 + " MB"
+                + "\\nHeap máximo de Java: " + runtime.maxMemory() / 1048576 + " MB"
+                + "\\n\\nFPS: sin telemetría conectada al renderizador nativo."
+                + "\\nVelocidad del juego: sin telemetría conectada al motor."
+                + "\\n\\nLos registros de sesión, errores y salida nativa están en Historial.";
+    }
+
+    private void showDiagnosticReport() {
+        new AlertDialog.Builder(this)
+                .setTitle("DIAGNOSTICO DEL JUEGO")
+                .setMessage(DiagnosticsManager.deviceInfo(this) + "\\n" + buildDebugReport())
+                .setPositiveButton("COPIAR INFORME", (dialog, which) ->
+                        copyText("Informe de diagnóstico", DiagnosticsManager.deviceInfo(this)
+                                + "\\n" + buildDebugReport()))
+                .setNegativeButton("CERRAR", null)
+                .show();
+    }
+
+    private void refreshSidePanel(int panel) {
+        if (activeSidePanel != null && currentMenuRoot != null) {
+            activeSidePanel.animate().cancel();
+            currentMenuRoot.removeView(activeSidePanel);
+            activeSidePanel = null;
+        }
+        activePanel = 0;
+        showSidePanel(panel);
     }
 
     private void showLogActions(File log) {
@@ -964,6 +1017,15 @@ public class LauncherActivity extends Activity {
 
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        DiagnosticsManager.importNativeLog(this);
+        if (menuScreen == 3 && activePanel == 5 && activeSidePanel != null) {
+            refreshSidePanel(5);
+        }
     }
 
     @Override
