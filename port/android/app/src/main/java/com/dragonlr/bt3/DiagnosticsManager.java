@@ -73,8 +73,8 @@ final class DiagnosticsManager {
     static synchronized File createInstallerLog(Context context) throws IOException {
         if (activeLog == null || !activeLog.isFile()) startSession(context);
         if (activeLog == null) throw new IOException("No se pudo crear el registro de sesión.");
-        append(activeLog, "\\n=== DIAGNOSTICO DE INSTALACION ISO ===\\nInicio: " + dateNow()
-                + "\\n=== ETAPAS DEL INSTALADOR NATIVO ===\\n");
+        append(activeLog, "\n=== DIAGNOSTICO DE INSTALACION ISO ===\nInicio: " + dateNow()
+                + "\n=== ETAPAS DEL INSTALADOR NATIVO ===\n");
         return activeLog;
     }
 
@@ -90,12 +90,12 @@ final class DiagnosticsManager {
         if (nativeModified > prefs.getLong(PREF_NATIVE_LOG_TIME, 0L) && nativeLog.length() > 0) {
             try (FileInputStream input = new FileInputStream(nativeLog);
                  FileOutputStream output = new FileOutputStream(activeLog, true)) {
-                output.write(("\\n=== LOG NATIVO DEL MOTOR (bt3.log) ===\\nFecha del archivo: "
-                        + new Date(nativeModified) + "\\n").getBytes("UTF-8"));
+                output.write(("\n=== LOG NATIVO DEL MOTOR (bt3.log) ===\nFecha del archivo: "
+                        + new Date(nativeModified) + "\n").getBytes("UTF-8"));
                 byte[] buffer = new byte[8192];
                 int count;
                 while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-                output.write("\\n=== FIN DEL LOG NATIVO ===\\n".getBytes("UTF-8"));
+                output.write("\n=== FIN DEL LOG NATIVO ===\n".getBytes("UTF-8"));
                 output.flush();
                 prefs.edit().putLong(PREF_NATIVE_LOG_TIME, nativeModified).apply();
             } catch (Exception ignored) { }
@@ -106,12 +106,12 @@ final class DiagnosticsManager {
         if (crashModified > prefs.getLong("native_crash_time", 0L) && nativeCrash.length() > 0) {
             try (FileInputStream input = new FileInputStream(nativeCrash);
                  FileOutputStream output = new FileOutputStream(activeLog, true)) {
-                output.write(("\\n=== INFORME DE CRASH NATIVO (bt3_crash.txt) ===\\nFecha del archivo: "
-                        + new Date(crashModified) + "\\n").getBytes("UTF-8"));
+                output.write(("\n=== INFORME DE CRASH NATIVO (bt3_crash.txt) ===\nFecha del archivo: "
+                        + new Date(crashModified) + "\n").getBytes("UTF-8"));
                 byte[] buffer = new byte[8192];
                 int count;
                 while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-                output.write("\\n=== FIN DEL INFORME DE CRASH NATIVO ===\\n".getBytes("UTF-8"));
+                output.write("\n=== FIN DEL INFORME DE CRASH NATIVO ===\n".getBytes("UTF-8"));
                 output.flush();
                 prefs.edit().putLong("native_crash_time", crashModified).apply();
             } catch (Exception ignored) { }
