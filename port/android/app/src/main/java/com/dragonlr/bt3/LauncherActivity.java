@@ -41,7 +41,7 @@ public class LauncherActivity extends Activity {
         System.loadLibrary("main");
     }
 
-    private static native void nativeStartExtraction(String root, String iso, String installName);
+    private static native void nativeStartExtraction(String root, String iso, String installName, String diagnosticPath);
     private static native String nativePollExtraction();
     private static native boolean nativeExtractionRunning();
     private static native void nativeJoinExtraction();
@@ -860,7 +860,9 @@ public class LauncherActivity extends Activity {
         isoExtracting = true;
         showExtractionProgress();
         try {
-            nativeStartExtraction(base.getAbsolutePath(), iso.getAbsolutePath(), folder);
+            File installerLog = DiagnosticsManager.createInstallerLog(this);
+            DiagnosticsManager.record("Inicio de diagnóstico de instalación ISO: " + originalName);
+            nativeStartExtraction(base.getAbsolutePath(), iso.getAbsolutePath(), folder, installerLog.getAbsolutePath());
         } catch (Throwable error) {
             isoExtracting = false;
             hideExtractionProgress();
@@ -905,6 +907,7 @@ public class LauncherActivity extends Activity {
             final boolean extracted = success;
             final String errorText = failure;
             runOnUiThread(() -> {
+                DiagnosticsManager.record(extracted ? "Extracción ISO completada." : "Extracción ISO detenida: " + errorText);
                 isoExtracting = false;
                 hideExtractionProgress();
                 if (extracted) {
