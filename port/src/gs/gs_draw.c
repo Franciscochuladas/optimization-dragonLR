@@ -1137,18 +1137,27 @@ static int pipeline_get(int ctx, int topo, int vu, int shadow) {
         /* The back end finds a pipeline by going through all it has made (some hundreds) and is asked once for
            every primitive: 6% of a fight frame's processor time in a profile. The answer is remembered here by
            key. A pipeline keeps its number for the whole run (they are only ever added), so nothing goes stale. */
-        /* 16K direct-mapped entries reduce collisions before the back end's linear pipeline search.
-           The cache is only about 128 KiB and pipeline indices remain stable for the whole run. */
+        /* 16K entries, four-way set associative: four keys share each of 4096 buckets. This keeps the same
+           128 KiB footprint as the old direct-mapped cache while avoiding needless misses when common pipeline
+           keys hash to the same slot. A miss still falls back to the backend's authoritative lookup. */
         static struct { uint32_t key; int idx; } cache[16384]; /* idx + 1; 0 = empty */
-        uint32_t h = (key * 2654435761u) >> 18;
-        int i;
-        if (cache[h].idx != 0 && cache[h].key == key) {
-            return cache[h].idx - 1;
+        uint32_t base = ((key * 2654435761u) >> 20) << 2;
+        uint32_t victim = base | ((key >> 12) & 3u);
+        int i, empty = -1, way;
+        for (way = 0; way < 4; way++) {
+            uint32_t slot = base + (uint32_t)way;
+            if (cache[slot].idx != 0 && cache[slot].key == key) {
+                return cache[slot].idx - 1;
+            }
+            if (empty < 0 && cache[slot].idx == 0) {
+                empty = (int)slot;
+            }
         }
         i = sBackend->pipeGet(key);
         if (i >= 0) {
-            cache[h].key = key;
-            cache[h].idx = i + 1;
+            uint32_t slot = empty >= 0 ? (uint32_t)empty : victim;
+            cache[slot].key = key;
+            cache[slot].idx = i + 1;
         }
         return i;
     }
