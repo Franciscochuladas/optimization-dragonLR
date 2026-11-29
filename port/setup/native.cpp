@@ -23,6 +23,8 @@
 #include <vector>
 #ifdef BT3_ANDROID
 #include <sys/statvfs.h>
+#include <sys/stat.h>
+#include <errno.h>
 #endif
 #include <SDL3/SDL.h>
 #include "native.h"
@@ -392,9 +394,15 @@ void step_data(Iso &iso, const std::string &root, const std::string &installName
     std::string marker = data + ".installed";
     say("[diag] Marker path prepared.");
     SDL_PathInfo info;
-    say("[diag] About to check installation marker.");
+    say(std::string("[diag] Marker check path: ") + marker);
+#ifdef BT3_ANDROID
+    struct stat markerStat;
+    int markerStatResult = stat(marker.c_str(), &markerStat);
+    say(std::string("[diag] POSIX stat marker returned: result=") + std::to_string(markerStatResult) + ", errno=" + std::to_string(errno));
+#endif
+    say("[diag] About to call SDL_GetPathInfo for marker.");
     bool markerExists = SDL_GetPathInfo(marker.c_str(), &info);
-    say(std::string("[diag] Marker check returned; exists=") + (markerExists ? "yes" : "no"));
+    say(std::string("[diag] SDL_GetPathInfo marker returned; exists=") + (markerExists ? "yes" : "no"));
     if (markerExists) {
         say("@skip already unpacked");
         return;
