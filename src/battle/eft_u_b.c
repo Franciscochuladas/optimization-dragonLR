@@ -366,6 +366,11 @@ s32 EftPtcl_Spawn(EftUPtclWork *w, EftUPtclWork *w2, s32 count) {
     s32 i;
 
     while (n > 0) {
+        /* This module is visual-only: thin particles before allocating or simulating them. */
+        if (!Port_FxAllowSpawn()) {
+            n--;
+            continue;
+        }
         p = EftPtcl_AllocPtcl(w);
         if (p == NULL) {
             return 0;
@@ -762,6 +767,8 @@ void EftPtcl_StepPtcls(EftUPtclWork *w, EftUPtclWork *w2) {
 #define EftPtcl_Spawn EftPtcl_Spawn__p2
 #define EftPtcl_StepPtcls EftPtcl_StepPtcls__p2
 #include "battle/eft_v_ext.h"
+
+extern int Port_FxAllowSpawn(void);
 #undef gEftPtcl
 #undef Vec4_Set
 #undef Vec4_Copy
