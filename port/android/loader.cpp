@@ -266,6 +266,39 @@ extern "C" JNIEXPORT void JNICALL Java_com_dragonlr_bt3_GameActivity_nativeAxis(
     }
 }
 
+// The launcher performs the one-time extraction before adding an ISO to its library.
+extern "C" JNIEXPORT void JNICALL Java_com_dragonlr_bt3_LauncherActivity_nativeStartExtraction(
+        JNIEnv *env, jclass, jstring root, jstring iso, jstring installName) {
+    if (root == NULL || iso == NULL || installName == NULL) return;
+    const char *r = env->GetStringUTFChars(root, NULL);
+    const char *i = env->GetStringUTFChars(iso, NULL);
+    const char *n = env->GetStringUTFChars(installName, NULL);
+    if (r != NULL && i != NULL && n != NULL) {
+        std::string rootPath(r);
+        if (rootPath.empty() || rootPath.back() != '/') rootPath += '/';
+        Native_Start(rootPath, i, "", n);
+    }
+    if (r != NULL) env->ReleaseStringUTFChars(root, r);
+    if (i != NULL) env->ReleaseStringUTFChars(iso, i);
+    if (n != NULL) env->ReleaseStringUTFChars(installName, n);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_dragonlr_bt3_LauncherActivity_nativePollExtraction(
+        JNIEnv *env, jclass) {
+    std::string line;
+    return Native_Poll(line) ? env->NewStringUTF(line.c_str()) : NULL;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_dragonlr_bt3_LauncherActivity_nativeExtractionRunning(
+        JNIEnv *, jclass) {
+    return Native_Running() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_dragonlr_bt3_LauncherActivity_nativeJoinExtraction(
+        JNIEnv *, jclass) {
+    Native_Join();
+}
+
 int main(int, char **) {
     const char *external = SDL_GetAndroidExternalStoragePath();
     if (external == NULL) {
