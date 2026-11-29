@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <exception>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -253,6 +254,7 @@ void check_android_space(const std::string &root, const std::string &data, Iso &
             }
             continue;
         }
+        say(std::string("[diag] Preflight reading AFS header: ") + f->path);
         Uint8 head[8];
         Uint32 count;
         iso.read(f->offset, head, sizeof(head));
@@ -260,8 +262,10 @@ void check_android_space(const std::string &root, const std::string &data, Iso &
         if (memcmp(head, "AFS", 3) != 0 || head[3] != 0 || (Uint64)count * 8 + 8 > f->size) {
             throw Stop{"An archive on the disc (" + f->path + ") is damaged."};
         }
+        say(std::string("[diag] Preflight allocating AFS table: ") + f->path + " entries=" + std::to_string(count));
         std::vector<Uint32> table((size_t)count * 2);
         iso.read(f->offset + 8, table.data(), table.size() * sizeof(Uint32));
+        say(std::string("[diag] Preflight AFS table loaded: ") + f->path);
         std::string stem = lower(u.substr(5, u.size() - 9)), dir = data + stem + "/";
         for (Uint32 i = 0; i < count; i++) {
             Uint64 offset = table[i * 2], size = table[i * 2 + 1];
@@ -343,7 +347,9 @@ void step(const char *title) {
 
 void step_disc(Iso &iso, const std::string &path) {
     step("Disc image");
+    say("[diag] Opening ISO and reading its directory tree.");
     iso.open(path);
+    say(std::string("[diag] ISO directory tree loaded; entries: ") + std::to_string(iso.files.size()));
     const IsoFile *slus = iso.find("SLUS_216.78"), *dbzp = iso.find("BIN/DBZP.BIN");
     if (slus == NULL || dbzp == NULL) {
         throw Stop{"This is not a disc image of the USA release of Budokai Tenkaichi 3 (no SLUS_216.78 on it).\n"
@@ -632,6 +638,7 @@ void step_eu(const std::string &root, const std::string &path) {
 
 void work(std::string root, std::string path, std::string eu, std::string installName) {
     try {
+        say("[diag] Installer worker started.");
         sStep = 0;
 #ifdef BT3_ANDROID
         sSteps = (path.empty() ? 0 : 2) + (eu.empty() ? 0 : 1); /* (no self-test: the game cannot be run beside the app) */
