@@ -86,7 +86,7 @@ void BtlGame_Draw(void) {
 #ifdef PORT
     {
         extern void Port_GsMarker(s32 effect);
-        Port_GsMarker(0x12); /* the pause screen is centred 2D art, not part of the fight's HUD */
+        Port_GsMarker(0x22); /* PORT_MENU_CENTER: centre the pause screen as ordinary 2D menu art */
     }
 #endif
     PauseMenu_Draw();
