@@ -384,12 +384,17 @@ void step_disc(Iso &iso, const std::string &path) {
 }
 
 void step_data(Iso &iso, const std::string &root, const std::string &installName) {
-    std::string data = root + "gamedata/" + (installName.empty() ? "" : installName + "/"), marker = data + ".installed";
-    SDL_PathInfo info;
     step("Game data");
-    say("[diag] Checking installation marker path.");
+    say("[diag] Entered Game data stage.");
+    say("[diag] Preparing installation paths.");
+    std::string data = root + "gamedata/" + (installName.empty() ? "" : installName + "/");
+    say("[diag] Data path prepared.");
+    std::string marker = data + ".installed";
+    say("[diag] Marker path prepared.");
+    SDL_PathInfo info;
+    say("[diag] About to check installation marker.");
     bool markerExists = SDL_GetPathInfo(marker.c_str(), &info);
-    say(std::string("[diag] Marker check complete; exists=") + (markerExists ? "yes" : "no"));
+    say(std::string("[diag] Marker check returned; exists=") + (markerExists ? "yes" : "no"));
     if (markerExists) {
         say("@skip already unpacked");
         return;
