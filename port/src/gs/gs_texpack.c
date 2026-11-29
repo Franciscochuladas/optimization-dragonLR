@@ -39,6 +39,7 @@ typedef struct Entry {
     char *path;
     int state;        /* 0 not in memory, 1 waiting for the reader, 2 in memory (img), 3 unreadable */
     unsigned used;    /* when TexPack_Get last asked for it */
+    unsigned pins;    /* borrowed image data in a backend upload queue */
     size_t held;      /* the bytes img holds */
     TexPackImage img;
 } Entry;
@@ -109,6 +110,7 @@ static void add(const char *dir, const char *name) {
     e.bits = (uint32_t)strtoul(part[parts - 1], NULL, 16);
     e.state = 0;
     e.used = 0;
+    e.pins = 0;
     e.held = 0;
     memset(&e.img, 0, sizeof(e.img));
     e.path = malloc(strlen(dir) + n + 1);
@@ -448,7 +450,8 @@ static void trim(uint32_t keep) {
     while (sHeldBytes > sBudget / 4 * 3 && sHeldCount > 1) {
         uint32_t i, old = sHeldCount;
         for (i = 0; i < sHeldCount; i++) {
-            if (sHeld[i] != keep && (old == sHeldCount || sEntries[sHeld[i]].used < sEntries[sHeld[old]].used)) {
+            if (sHeld[i] != keep && sEntries[sHeld[i]].pins == 0 &&
+                (old == sHeldCount || sEntries[sHeld[i]].used < sEntries[sHeld[old]].used)) {
                 old = i;
             }
         }
@@ -466,7 +469,7 @@ static void trim(uint32_t keep) {
     }
 }
 
-int TexPack_Get(int id, TexPackImage *img) {
+static int get(int id, TexPackImage *img, int pin) {
     Entry *e;
     int r;
 
@@ -501,9 +504,30 @@ int TexPack_Get(int id, TexPackImage *img) {
     }
     r = e->state == 2 ? 1 : e->state == 3 ? -1 : 0;
     if (r == 1) {
+        if (pin) { e->pins++; }
         *img = e->img;
         trim((uint32_t)id);
     }
     SDL_UnlockMutex(sLock);
     return r;
+}
+
+
+int TexPack_Get(int id, TexPackImage *img) {
+    return get(id, img, 0);
+}
+
+int TexPack_GetPinned(int id, TexPackImage *img) {
+    return get(id, img, 1);
+}
+
+void TexPack_Release(int id) {
+    if (id < 0 || (uint32_t)id >= sCount || sLock == NULL) {
+        return;
+    }
+    SDL_LockMutex(sLock);
+    if (sEntries[id].pins != 0) {
+        sEntries[id].pins--;
+    }
+    SDL_UnlockMutex(sLock);
 }
