@@ -1139,8 +1139,8 @@ static void vk_frame_end(void) {
     int lastScissor[4];
     float lastBlend = -1.0f;
     uint32_t n;
-    unsigned stat[8] = {0}; /* per-frame Vulkan command/state changes */
-    static uint64_t statSum[8];
+    unsigned stat[9] = {0}; /* per-frame Vulkan command/state changes */
+    static uint64_t statSum[9];
     static unsigned statFrames;
 
     GsGpu_TitlePoll();
@@ -1658,6 +1658,13 @@ static void vk_frame_end(void) {
                 dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
                 gsTargets[d->target].cleared = 1;
                 pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+                {
+                    SDL_GPUTextureSamplerBinding dateBinding;
+                    dateBinding.texture = sDateCopy;
+                    dateBinding.sampler = sSamplers[6];
+                    SDL_BindGPUFragmentSamplers(pass, 1, &dateBinding, 1);
+                    stat[8]++;
+                }
                 if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
                 cur = d->target;
                 bound = -1;
@@ -1700,6 +1707,13 @@ static void vk_frame_end(void) {
             gsTargets[d->target].cleared = 1;
             cts[0] = ct;
             pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+            {
+                SDL_GPUTextureSamplerBinding dateBinding;
+                dateBinding.texture = sDateCopy;
+                dateBinding.sampler = sSamplers[6];
+                SDL_BindGPUFragmentSamplers(pass, 1, &dateBinding, 1);
+                stat[8]++;
+            }
             if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
             cur = d->target;
             bound = -1;
@@ -1747,14 +1761,12 @@ static void vk_frame_end(void) {
             lastPipe = pipe;
         }
         if ((SDL_GPUTexture *)(uintptr_t)d->tex != lastTex || (int)d->sampler != lastSampler) {
-            SDL_GPUTextureSamplerBinding two[2];
+            SDL_GPUTextureSamplerBinding one;
             lastTex = (SDL_GPUTexture *)(uintptr_t)d->tex;
             lastSampler = (int)d->sampler;
-            two[0].texture = lastTex;
-            two[0].sampler = sSamplers[d->sampler];
-            two[1].texture = sDateCopy;
-            two[1].sampler = sSamplers[6];
-            SDL_BindGPUFragmentSamplers(pass, 0, two, 2);
+            one.texture = lastTex;
+            one.sampler = sSamplers[d->sampler];
+            SDL_BindGPUFragmentSamplers(pass, 0, &one, 1);
             stat[3]++;
         }
         memset(&fu, 0, sizeof(fu));
@@ -2003,14 +2015,15 @@ static void vk_frame_end(void) {
     }
     {   /* Average state-change counts over 30 frames; cheap counters, no per-draw logging. */
         int k;
-        for (k = 0; k < 8; k++) { statSum[k] += stat[k]; }
+        for (k = 0; k < 9; k++) { statSum[k] += stat[k]; }
         if (++statFrames == 30) {
             if (GS_VERBOSE_ENABLED) {
-                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu\n",
+                fprintf(stderr, "vk-state: avg/30f: vertex %llu, vu-uniform %llu, pipeline %llu, texture %llu, fu-uniform %llu, blend %llu, scissor %llu, draws %llu, date-sampler %llu\n",
                         (unsigned long long)statSum[0] / 30, (unsigned long long)statSum[1] / 30,
                         (unsigned long long)statSum[2] / 30, (unsigned long long)statSum[3] / 30,
                         (unsigned long long)statSum[4] / 30, (unsigned long long)statSum[5] / 30,
-                        (unsigned long long)statSum[6] / 30, (unsigned long long)statSum[7] / 30);
+                        (unsigned long long)statSum[6] / 30, (unsigned long long)statSum[7] / 30,
+                        (unsigned long long)statSum[8] / 30);
             }
             memset(statSum, 0, sizeof(statSum));
             statFrames = 0;
