@@ -225,7 +225,14 @@ static char *translate(const char *src, int is_vertex) {
 #define PUSH(str) PUSHN((str), strlen(str))
     const char *p = src;
     while (*p) {
-        if (!strncmp(p, "#version 450", 12)) { PUSH("#version 330 core"); p += 12; continue; }
+        if (!strncmp(p, "#version 450", 12)) {
+#ifdef BT3_ANDROID
+            PUSH("#version 320 es\\nprecision highp float;\\nprecision highp int;\\nprecision highp sampler2D;");
+#else
+            PUSH("#version 330 core");
+#endif
+            p += 12; continue;
+        }
         if (!strncmp(p, "gl_VertexIndex", 14)) { PUSH("gl_VertexID"); p += 14; continue; }
         if (!strncmp(p, "layout(depth_less)", 18)) { /* (GL 4.2's; without it gl_FragDepth is simply written) */
             while (*p && *p != '\n') { p++; }
@@ -671,9 +678,16 @@ static int gl_init(void) {
     sWindow = GsDraw_WindowCreate(1);
     if (sWindow == NULL) { return 0; }
     if (getenv("BT3_GL_TRACE") != NULL) { fprintf(stderr, "gl: the window is there\n"); }
+#ifdef BT3_ANDROID
+    /* Android exposes OpenGL ES through EGL, not a desktop OpenGL core profile. */
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
     if (getenv("BT3_GPU_DEBUG") != NULL) { SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG); }
     if (getenv("BT3_GL_TRACE") != NULL) { fprintf(stderr, "gl: window made, creating the context\n"); }
     sCtx = SDL_GL_CreateContext(sWindow);
@@ -685,7 +699,11 @@ static int gl_init(void) {
     SDL_GL_SetSwapInterval(Port_Setting("vsync", 0) != 0);
     if (getenv("BT3_GL_TRACE") != NULL) { fprintf(stderr, "gl: current, loading the functions\n"); }
     if (!load_gl()) { return 0; }
-    fprintf(stderr, "bt3: GL renderer: %s (%s)\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
+#ifdef BT3_ANDROID
+    fprintf(stderr, "bt3: GLES renderer: %s (%s)\\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
+#else
+    fprintf(stderr, "bt3: GL renderer: %s (%s)\\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
+#endif
     sHasIndexed = glEnablei != NULL && glColorMaski != NULL;
     /* Depth as the Vulkan back end has it: clip-space z in 0..w stored as z / w, and (SDL GPU's default, depth
        clip off) nothing cut at the near and far planes, the depth clamped to 0..1 instead. */
@@ -694,7 +712,10 @@ static int gl_init(void) {
     }
     sHasClipControl = glClipControl != NULL;
     if (sHasClipControl) { glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE); }
+#ifndef BT3_ANDROID
+    /* Desktop GL can clamp depth; GLES uses the normal -w..w clip range instead. */
     glEnable(GL_DEPTH_CLAMP);
+#endif
     if (!sHasIndexed) { fprintf(stderr, "bt3: gl: no per-attachment blend/mask (GL 3.0 indexed): the aux byte may be wrong\n"); }
 
     sMainProg[0] = make_program(kGsVertGlsl, kGsFragGlsl, "gs", sGsSamplers, 2);
