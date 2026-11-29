@@ -1171,6 +1171,8 @@ static uint32_t blend_key(uint64_t alpha, int abe) {
    20..21 vertices: 0 GS vertices, 1 program 0, 2 program 4, 3 program 6, 22 full-screen table pass,
    23 the fragment shader without its own depth output, 24 flat-shadow stencil mask, 25 that shader with the GS's
    1x sampling of a work buffer (gswb.frag). */
+extern uint64_t gPipeCacheHits, gPipeCacheMisses;
+
 static int pipeline_get(int ctx, int topo, int vu, int shadow) {
     uint64_t test = gGs.test[ctx], zb = gGs.zbuf[ctx];
     int zte = (test >> 16) & 1, ztst = (test >> 17) & 3, zwrite = !((zb >> 32) & 1);
@@ -1222,12 +1224,14 @@ static int pipeline_get(int ctx, int topo, int vu, int shadow) {
         for (way = 0; way < 4; way++) {
             uint32_t slot = base + (uint32_t)way;
             if (cache[slot].idx != 0 && cache[slot].key == key) {
+                gPipeCacheHits++;
                 return cache[slot].idx - 1;
             }
             if (empty < 0 && cache[slot].idx == 0) {
                 empty = (int)slot;
             }
         }
+        gPipeCacheMisses++;
         i = sBackend->pipeGet(key);
         if (i >= 0) {
             uint32_t slot = empty >= 0 ? (uint32_t)empty : victim;
