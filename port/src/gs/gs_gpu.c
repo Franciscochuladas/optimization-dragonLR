@@ -686,16 +686,29 @@ static int vk_init(void) {
         return 0;
     }
     sDev = SDL_CreateGPUDevice(SHADER_FORMAT, getenv("BT3_GPU_DEBUG") != NULL, NULL);
-    sShadowStencil = sDev != NULL && SDL_GPUTextureSupportsFormat(sDev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT,
-        SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    sDepthFormat = sShadowStencil ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    if (sDev != NULL && !sShadowStencil) {
-        fprintf(stderr, "bt3: shadow stencil unavailable; flat shadows may show overlapping model parts\n");
-    }
-    sWindow = GsDraw_WindowCreate(0); /* the shared window: shape, display and full screen decided there */    if (sWindow == NULL || !SDL_ClaimWindowForGPUDevice(sDev, sWindow)) {
-        fprintf(stderr, "bt3: no GPU window: %s\n", SDL_GetError());
+    if (sDev == NULL) {
+        /* Keep this separate from window claiming: passing a NULL device to
+           SDL_ClaimWindowForGPUDevice only reports the secondary "Invalid GPU device". */
+        fprintf(stderr, "bt3: Vulkan device creation failed: %s\\n", SDL_GetError());
         return 0;
     }
+    fprintf(stderr, "bt3: Vulkan GPU device created successfully\\n");
+    sShadowStencil = SDL_GPUTextureSupportsFormat(sDev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT,
+        SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    sDepthFormat = sShadowStencil ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    if (!sShadowStencil) {
+        fprintf(stderr, "bt3: shadow stencil unavailable; flat shadows may show overlapping model parts\\n");
+    }
+    sWindow = GsDraw_WindowCreate(0); /* the shared window: shape, display and full screen decided there */
+    if (sWindow == NULL) {
+        fprintf(stderr, "bt3: Vulkan window creation failed: %s\\n", SDL_GetError());
+        return 0;
+    }
+    if (!SDL_ClaimWindowForGPUDevice(sDev, sWindow)) {
+        fprintf(stderr, "bt3: Vulkan could not claim window: %s\\n", SDL_GetError());
+        return 0;
+    }
+    fprintf(stderr, "bt3: Vulkan window claimed successfully\\n");
     /* The game paces itself at 30 frames per second; waiting for the display's own refresh on top of that
        (VSYNC) costs up to a refresh period per frame. Prefer MAILBOX (no tearing, no wait), then IMMEDIATE. */
     vsync_apply(Port_Setting("vsync", 0)); /* (the setting "V-sync" asks for the wait all the same) */
