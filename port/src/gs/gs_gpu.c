@@ -1188,6 +1188,28 @@ static void vk_frame_end(void) {
     static uint64_t statSum[10];
     int areaW[MAX_TARGETS], areaH[MAX_TARGETS];
     static unsigned statFrames;
+    /* Sample Vulkan-facing SDL calls without timing every draw (which would distort this hot path). */
+    static int apiLog = -1;
+    uint64_t apiNs[8] = {0}, submitNs = 0;
+    unsigned apiCount[8] = {0}, apiSamples[8] = {0};
+    if (apiLog < 0) {
+#if defined(BT3_ANDROID)
+        apiLog = getenv("BT3_GPU_API_LOG") == NULL || atoi(getenv("BT3_GPU_API_LOG")) != 0;
+#else
+        apiLog = getenv("BT3_GPU_API_LOG") != NULL && atoi(getenv("BT3_GPU_API_LOG")) != 0;
+#endif
+    }
+#define BT3_API_CALL(slot, ...) do { \
+        if (apiLog) { \
+            unsigned apiSeq = ++apiCount[(slot)]; \
+            if ((apiSeq & 63u) == 0) { \
+                uint64_t apiT0 = gpu_now(); \
+                __VA_ARGS__; \
+                apiNs[(slot)] += gpu_now() - apiT0; \
+                apiSamples[(slot)]++; \
+            } else { __VA_ARGS__; } \
+        } else { __VA_ARGS__; } \
+    } while (0)
 
     GsGpu_TitlePoll();
     if (sVsyncPending >= 0) {
@@ -1436,7 +1458,7 @@ static void vk_frame_end(void) {
         if (d->native >= 100) { /* a picture uploaded into this display buffer (GsGpu_FbUpload): scaled into its texture */
             SDL_GPUBlitInfo bl;
             if (pass != NULL) {
-                SDL_EndGPURenderPass(pass);
+                BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
                 pass = NULL;
             }
             cur = -1;
@@ -1460,7 +1482,7 @@ static void vk_frame_end(void) {
             SDL_GPUTextureLocation from, to;
             int rx, ry, rw, rh;
             if (pass != NULL) {
-                SDL_EndGPURenderPass(pass);
+                BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
                 pass = NULL;
             }
             cur = -1;
@@ -1485,7 +1507,7 @@ static void vk_frame_end(void) {
             SDL_GPUCopyPass *cp;
             SDL_GPUTextureLocation from, to;
             if (pass != NULL) {
-                SDL_EndGPURenderPass(pass);
+                BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
                 pass = NULL;
             }
             cur = -1;
@@ -1517,7 +1539,7 @@ static void vk_frame_end(void) {
             SDL_Rect sc = { d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3] };
             float params[4] = {(float)d->src, d->misc[0], 0.0f, 0.0f};
             if (pass != NULL) {
-                SDL_EndGPURenderPass(pass);
+                BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
                 pass = NULL;
             }
             cur = -1;
@@ -1530,27 +1552,27 @@ static void vk_frame_end(void) {
             cts[0].store_op = SDL_GPU_STOREOP_STORE;
             cts[1] = cts[0];
             cts[1].texture = sTgAux[d->target];
-            pass = SDL_BeginGPURenderPass(cmd, cts, 2, NULL);
-            SDL_BindGPUGraphicsPipeline(pass, sPipes[d->pipeline].p);
+            BT3_API_CALL(7, pass = SDL_BeginGPURenderPass(cmd, cts, 2, NULL));
+            BT3_API_CALL(0, SDL_BindGPUGraphicsPipeline(pass, sPipes[d->pipeline].p));
             bc.r = bc.g = bc.b = bc.a = d->blendc;
-            SDL_SetGPUBlendConstants(pass, bc);
+            BT3_API_CALL(5, SDL_SetGPUBlendConstants(pass, bc));
             fs[0].texture = sTgDep[d->target];
             fs[0].sampler = sSamplers[6];
             fs[1].texture = sAuxCopy;
             fs[1].sampler = sSamplers[6];
             fs[2].texture = (SDL_GPUTexture *)(uintptr_t)d->tex;
             fs[2].sampler = sSamplers[6];
-            SDL_BindGPUFragmentSamplers(pass, 0, fs, 3);
-            SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params));
-            SDL_SetGPUScissor(pass, &sc);
-            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-            SDL_EndGPURenderPass(pass);
+            BT3_API_CALL(1, SDL_BindGPUFragmentSamplers(pass, 0, fs, 3));
+            BT3_API_CALL(3, SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params)));
+            BT3_API_CALL(5, SDL_SetGPUScissor(pass, &sc));
+            BT3_API_CALL(4, SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0));
+            BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
             pass = NULL;
             continue;
         }
         if (d->native == 6) { /* a script mod's look: the picture copied, then drawn back over itself, changed */
             if (pass != NULL) {
-                SDL_EndGPURenderPass(pass);
+                BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
                 pass = NULL;
             }
             cur = -1;
@@ -1598,16 +1620,16 @@ static void vk_frame_end(void) {
                         bt.texture = sBalance;
                         bt.load_op = sBalanceFresh ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
                         bt.store_op = SDL_GPU_STOREOP_STORE;
-                        pass = SDL_BeginGPURenderPass(cmd, &bt, 1, NULL);
-                        SDL_BindGPUGraphicsPipeline(pass, sAvgPipe);
+                        BT3_API_CALL(7, pass = SDL_BeginGPURenderPass(cmd, &bt, 1, NULL));
+                        BT3_API_CALL(0, SDL_BindGPUGraphicsPipeline(pass, sAvgPipe));
                         k.r = k.g = k.b = k.a = sBalanceFresh ? 1.0f : 0.06f;
-                        SDL_SetGPUBlendConstants(pass, k);
+                        BT3_API_CALL(5, SDL_SetGPUBlendConstants(pass, k));
                         bs.texture = sGradeCopy;
                         bs.sampler = sGradeSampler;
-                        SDL_BindGPUFragmentSamplers(pass, 0, &bs, 1);
-                        SDL_PushGPUFragmentUniformData(cmd, 0, lod, sizeof(lod));
-                        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-                        SDL_EndGPURenderPass(pass);
+                        BT3_API_CALL(1, SDL_BindGPUFragmentSamplers(pass, 0, &bs, 1));
+                        BT3_API_CALL(3, SDL_PushGPUFragmentUniformData(cmd, 0, lod, sizeof(lod)));
+                        BT3_API_CALL(4, SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0));
+                        BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
                         pass = NULL;
                         sBalanceFresh = 0;
                     }
@@ -1615,15 +1637,15 @@ static void vk_frame_end(void) {
                     ft.texture = sTgCol[d->target];
                     ft.load_op = SDL_GPU_LOADOP_LOAD;
                     ft.store_op = SDL_GPU_STOREOP_STORE;
-                    pass = SDL_BeginGPURenderPass(cmd, &ft, 1, NULL);
-                    SDL_BindGPUGraphicsPipeline(pass, sGradePipe);
+                    BT3_API_CALL(7, pass = SDL_BeginGPURenderPass(cmd, &ft, 1, NULL));
+                    BT3_API_CALL(0, SDL_BindGPUGraphicsPipeline(pass, sGradePipe));
                     fs[0].texture = sGradeCopy;
                     fs[0].sampler = sGradeSampler; /* (level 0 at its own size; the blurs from the mipmaps) */
                     fs[1].texture = sTgDep[d->target]; /* (the ambient shadows read the depth) */
                     fs[1].sampler = sSamplers[6];
                     fs[2].texture = sBalance;
                     fs[2].sampler = sSamplers[6];
-                    SDL_BindGPUFragmentSamplers(pass, 0, fs, 3);
+                    BT3_API_CALL(1, SDL_BindGPUFragmentSamplers(pass, 0, fs, 3));
                     memcpy(params, d->misc, sizeof(float) * 4);
                     memcpy(params + 4, d->rect, sizeof(float) * 4);
                     memcpy(params + 8, d->orig, sizeof(float) * 4);
@@ -1641,9 +1663,9 @@ static void vk_frame_end(void) {
                             o[4] = l->r; o[5] = l->g; o[6] = l->b; o[7] = l->w;
                         }
                     }
-                    SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params));
-                    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-                    SDL_EndGPURenderPass(pass);
+                    BT3_API_CALL(3, SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params)));
+                    BT3_API_CALL(4, SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0));
+                    BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
                     pass = NULL;
                 }
             }
@@ -1655,7 +1677,7 @@ static void vk_frame_end(void) {
             SDL_Rect sc;
             float params[4];
             if (pass != NULL) {
-                SDL_EndGPURenderPass(pass);
+                BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
                 pass = NULL;
             }
             cur = -1;
@@ -1666,21 +1688,21 @@ static void vk_frame_end(void) {
             ft.texture = sTgCol[d->target];
             ft.load_op = SDL_GPU_LOADOP_LOAD;
             ft.store_op = SDL_GPU_STOREOP_STORE;
-            pass = SDL_BeginGPURenderPass(cmd, &ft, 1, NULL);
-            SDL_BindGPUGraphicsPipeline(pass, d->native == 2 ? sKeyPipe : sOutlinePipe);
+            BT3_API_CALL(7, pass = SDL_BeginGPURenderPass(cmd, &ft, 1, NULL));
+            BT3_API_CALL(0, SDL_BindGPUGraphicsPipeline(pass, d->native == 2 ? sKeyPipe : sOutlinePipe));
             fs.texture = sAuxCopy; /* the ids as copied by the game, not the live alpha (later passes overwrite it) */
             fs.sampler = sSamplers[6]; /* nearest, clamped */
-            SDL_BindGPUFragmentSamplers(pass, 0, &fs, 1);
+            BT3_API_CALL(1, SDL_BindGPUFragmentSamplers(pass, 0, &fs, 1));
             extern int Port_PageAspectMilli(void); /* plat_stub.c: the shape of the page shown now */
             params[0] = 1333.333f / (float)Port_PageAspectMilli() / (float)GS_W; /* one PS2 pixel across, as wide as at 4:3 (outline.frag) */
             params[1] = 1.0f / (float)GS_H;
             params[2] = 100.0f / 255.0f; /* the dark rectangle's 0x64 */
             params[3] = getenv("BT3_FX_DEBUG") != NULL ? 1.0f : 0.0f;
-            SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params));
+            BT3_API_CALL(3, SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params)));
             sc = (SDL_Rect){ d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3] };
-            SDL_SetGPUScissor(pass, &sc);
-            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-            SDL_EndGPURenderPass(pass);
+            BT3_API_CALL(5, SDL_SetGPUScissor(pass, &sc));
+            BT3_API_CALL(4, SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0));
+            BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
             pass = NULL;
             continue;
         }
@@ -1690,7 +1712,7 @@ static void vk_frame_end(void) {
                 SDL_GPUColorTargetInfo cts[2];
                 SDL_GPUDepthStencilTargetInfo dt;
                 if (pass != NULL) {
-                    SDL_EndGPURenderPass(pass);
+                    BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
                 }
                 SDL_zero(cts);
                 SDL_zero(dt);
@@ -1706,7 +1728,7 @@ static void vk_frame_end(void) {
                 dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
                 dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
                 gsTargets[d->target].cleared = 1;
-                pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+                BT3_API_CALL(7, pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt));
                 stat[9]++;
                 if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
                 cur = d->target;
@@ -1722,7 +1744,7 @@ static void vk_frame_end(void) {
             (n == 0 || gsDraws[n - 1].native || gsDraws[n - 1].target != d->target ||
              (sPipes[gsDraws[n - 1].pipeline].key & (1u << 24)) == 0);
         if (shadowStart && pass != NULL) {
-            SDL_EndGPURenderPass(pass);
+            BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
             pass = NULL;
             cur = -1;
         }
@@ -1730,7 +1752,7 @@ static void vk_frame_end(void) {
             SDL_GPUColorTargetInfo ct, cts[2];
             SDL_GPUDepthStencilTargetInfo dt;
             if (pass != NULL) {
-                SDL_EndGPURenderPass(pass);
+                BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
             }
             SDL_zero(ct);
             SDL_zero(dt);
@@ -1756,7 +1778,7 @@ static void vk_frame_end(void) {
                     snprintf(area, sizeof(area), "%dx%d", (areaW[d->target] + 63) & ~63, (areaH[d->target] + 63) & ~63);
                     SDL_SetHint("BT3_VULKAN_RENDER_AREA", area);
                 }
-                pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+                BT3_API_CALL(7, pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt));
                 if (limit) { SDL_ResetHint("BT3_VULKAN_RENDER_AREA"); }
                 stat[9]++;
             }
@@ -1771,13 +1793,13 @@ static void vk_frame_end(void) {
         if (bound != (d->vu != 0)) {
             vb.buffer = d->vu ? sVuVbuf : sVbuf;
             vb.offset = 0;
-            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+            BT3_API_CALL(6, SDL_BindGPUVertexBuffers(pass, 0, &vb, 1));
             stat[0]++;
             if (d->vu) {
                 SDL_GPUBufferBinding ib;
                 ib.buffer = sVuIbuf;
                 ib.offset = 0;
-                SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+                BT3_API_CALL(6, SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT));
             }
             bound = d->vu != 0;
         }
@@ -1785,7 +1807,7 @@ static void vk_frame_end(void) {
            neighbour in one thing (the matrix, or the texture), and each call below costs time in the graphics
            driver (a texture binding makes the library write a new descriptor set). */
         if (d->vu && (int)d->uniform != lastUni) {
-            SDL_PushGPUVertexUniformData(cmd, 0, &gsVuUni[d->uniform], sizeof(Vu0Uniform));
+            BT3_API_CALL(2, SDL_PushGPUVertexUniformData(cmd, 0, &gsVuUni[d->uniform], sizeof(Vu0Uniform)));
             stat[1]++;
             lastUni = (int)d->uniform;
         }
@@ -1802,7 +1824,7 @@ static void vk_frame_end(void) {
             }
         }
         if (pipe != lastPipe) {
-            SDL_BindGPUGraphicsPipeline(pass, sPipes[pipe].p);
+            BT3_API_CALL(0, SDL_BindGPUGraphicsPipeline(pass, sPipes[pipe].p));
             stat[2]++;
             lastPipe = pipe;
         }
@@ -1810,7 +1832,7 @@ static void vk_frame_end(void) {
             SDL_GPUTextureSamplerBinding dateBinding;
             dateBinding.texture = sDateCopy;
             dateBinding.sampler = sSamplers[6];
-            SDL_BindGPUFragmentSamplers(pass, 1, &dateBinding, 1);
+            BT3_API_CALL(1, SDL_BindGPUFragmentSamplers(pass, 1, &dateBinding, 1));
             stat[8]++;
             haveDateSampler = 1;
         }
@@ -1820,7 +1842,7 @@ static void vk_frame_end(void) {
             lastSampler = (int)d->sampler;
             one.texture = lastTex;
             one.sampler = sSamplers[d->sampler];
-            SDL_BindGPUFragmentSamplers(pass, 0, &one, 1);
+            BT3_API_CALL(1, SDL_BindGPUFragmentSamplers(pass, 0, &one, 1));
             stat[3]++;
         }
         {
@@ -1843,7 +1865,7 @@ static void vk_frame_end(void) {
                 memcpy(fu.orig, d->orig, sizeof(fu.orig));
                 fu.extra[0] = extra0;
                 fu.extra[1] = extra1;
-                SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
+                BT3_API_CALL(3, SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu)));
                 stat[4]++;
                 memcpy(&lastFu, &fu, sizeof(fu));
                 haveFu = 1;
@@ -1851,13 +1873,13 @@ static void vk_frame_end(void) {
         }
         if (d->blendc != lastBlend) {
             bc.r = bc.g = bc.b = bc.a = d->blendc;
-            SDL_SetGPUBlendConstants(pass, bc);
+            BT3_API_CALL(5, SDL_SetGPUBlendConstants(pass, bc));
             stat[5]++;
             lastBlend = d->blendc;
         }
         if (!haveScissor || memcmp(d->scissor, lastScissor, sizeof(d->scissor)) != 0) {
             SDL_Rect r = { d->scissor[0], d->scissor[1], d->scissor[2], d->scissor[3] };
-            SDL_SetGPUScissor(pass, &r);
+            BT3_API_CALL(5, SDL_SetGPUScissor(pass, &r));
             stat[6]++;
             memcpy(lastScissor, d->scissor, sizeof(lastScissor));
             haveScissor = 1;
@@ -1867,7 +1889,7 @@ static void vk_frame_end(void) {
         }
         if (d->vu) {
             stat[7]++;
-            SDL_DrawGPUIndexedPrimitives(pass, d->count, 1, d->first, 0, 0);
+            BT3_API_CALL(4, SDL_DrawGPUIndexedPrimitives(pass, d->count, 1, d->first, 0, 0));
         } else if (split) {
             /* inside the part read later with the byte, the rest of its scissor without: four bands around it */
             const int16_t *r = sAuxNeed[n];
@@ -1877,28 +1899,28 @@ static void vk_frame_end(void) {
             out[1] = (SDL_Rect){ sx0, r[3], sx1 - sx0, sy1 - r[3] };
             out[2] = (SDL_Rect){ sx0, r[1], r[0] - sx0, r[3] - r[1] };
             out[3] = (SDL_Rect){ r[2], r[1], sx1 - r[2], r[3] - r[1] };
-            SDL_SetGPUScissor(pass, &in);
+            BT3_API_CALL(5, SDL_SetGPUScissor(pass, &in));
             stat[6]++;
             stat[7]++;
-            SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0);
+            BT3_API_CALL(4, SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0));
             lastPipe = pipe_no_aux(pipe);
-            SDL_BindGPUGraphicsPipeline(pass, sPipes[lastPipe].p);
+            BT3_API_CALL(0, SDL_BindGPUGraphicsPipeline(pass, sPipes[lastPipe].p));
             for (b = 0; b < 4; b++) {
                 if (out[b].w > 0 && out[b].h > 0) {
-                    SDL_SetGPUScissor(pass, &out[b]);
+                    BT3_API_CALL(5, SDL_SetGPUScissor(pass, &out[b]));
                     stat[6]++;
                     stat[7]++;
-                    SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0);
+                    BT3_API_CALL(4, SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0));
                 }
             }
             haveScissor = 0;
         } else {
             stat[7]++;
-            SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0);
+            BT3_API_CALL(4, SDL_DrawGPUPrimitives(pass, d->count, 1, d->first, 0));
         }
     }
     if (pass != NULL) {
-        SDL_EndGPURenderPass(pass);
+        BT3_API_CALL(7, SDL_EndGPURenderPass(pass));
     }
     /* Show the frame's own buffer: the one sceGsSwapDBuff set up for this frame. (Guessing "the buffer with the most
        draws" showed the shadow buffer, a grey fighter on black, on frames where it happened to receive more.) */
@@ -2020,13 +2042,29 @@ static void vk_frame_end(void) {
     }
     sEndT[4] = gpu_now();
     if (getenv("BT3_LAG_LOG") != NULL) { /* (and when the graphics chip has finished it: lag_fence) */
+        uint64_t submitT0 = gpu_now();
         SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        submitNs = gpu_now() - submitT0;
         extern void Port_LagMark(int what);
         Port_LagMark('S');
         lag_fence(f);
     } else {
-        SDL_SubmitGPUCommandBuffer(cmd); { extern void Port_LagMark(int what); Port_LagMark('S'); }
+        uint64_t submitT0 = gpu_now();
+        SDL_SubmitGPUCommandBuffer(cmd);
+        submitNs = gpu_now() - submitT0;
+        { extern void Port_LagMark(int what); Port_LagMark('S'); }
     }
+    if (apiLog) {
+        static const char *apiNames[8] = {"pipeline", "sampler", "vu-uniform", "fu-uniform", "draw", "dynamic", "vertex-buffer", "render-pass"};
+        int k;
+        fprintf(stderr, "vk-api: sampled 1/64; submit %.2f ms", (double)submitNs / 1e6);
+        for (k = 0; k < 8; k++) {
+            fprintf(stderr, "; %s %u calls/%u samples ~%.2f ms", apiNames[k], apiCount[k], apiSamples[k],
+                    (double)apiNs[k] * 64.0 / 1e6);
+        }
+        fputc('\n', stderr);
+    }
+#undef BT3_API_CALL
     {   /* BT3_DRAW_LOG=<ms>: each picture whose drawing took longer, from the start of its list to the driver, in parts:
            to find what makes a drawing slow now and then (a laptop: 1 in 10 took 10 to 20 ms instead of 2) */
         static int limit = -1;
