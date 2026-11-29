@@ -1,0 +1,165 @@
+package com.dragonlr.bt3;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Debug;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+final class DiagnosticsManager {
+    private static final String PREFS = "dragonlr_diagnostics";
+    private static final String PREF_NATIVE_LOG_TIME = "native_log_time";
+    private static File activeLog;
+
+    private DiagnosticsManager() { }
+
+    static synchronized File startSession(Context context) {
+        File dir = logDirectory(context);
+        if (!dir.exists() && !dir.mkdirs()) return null;
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        activeLog = new File(dir, "session_" + stamp + ".txt");
+        append(activeLog, "DRAGONLR - REGISTRO DE SESION\n"
+                + "Inicio: " + dateNow() + "\n\n"
+                + deviceInfo(context) + "\n"
+                + appInfo(context) + "\n"
+                + "=== ACTIVIDAD DE LA SESION ===\n");
+        return activeLog;
+    }
+
+    static synchronized void finishSession(String reason) {
+        if (activeLog == null) return;
+        append(activeLog, "\nFin: " + dateNow() + "\nResultado: " + reason + "\n");
+        activeLog = null;
+    }
+
+    static synchronized void record(String message) {
+        if (activeLog != null) append(activeLog, "[" + dateNow() + "] " + message + "\n");
+    }
+
+    static synchronized void installCrashHandler(Context context) {
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            File dir = logDirectory(context);
+            if (!dir.exists()) dir.mkdirs();
+            File crash = new File(dir, "crash_" +
+                    new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".txt");
+            StringBuilder report = new StringBuilder("DRAGONLR - INFORME DE CRASH\n")
+                    .append("Fecha: ").append(dateNow()).append("\n\n")
+                    .append(deviceInfo(context)).append("\n")
+                    .append(appInfo(context)).append("\n")
+                    .append("=== EXCEPCION ===\n")
+                    .append("Hilo: ").append(thread.getName()).append("\n")
+                    .append(error.toString()).append("\n");
+            for (StackTraceElement item : error.getStackTrace()) report.append(" at ").append(item).append("\n");
+            append(crash, report.toString());
+            if (previous != null) previous.uncaughtException(thread, error);
+        });
+    }
+
+    static synchronized void importNativeLog(Context context) {
+        File source = new File(context.getExternalFilesDir(null), "bt3.log");
+        if (!source.isFile() || source.length() == 0) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        long modified = source.lastModified();
+        if (modified <= prefs.getLong(PREF_NATIVE_LOG_TIME, 0L)) return;
+        File dir = logDirectory(context);
+        if (!dir.exists() && !dir.mkdirs()) return;
+        File target = new File(dir, "native_" +
+                new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(modified)) + ".txt");
+        try (FileInputStream input = new FileInputStream(source);
+             FileOutputStream output = new FileOutputStream(target)) {
+            output.write(("DRAGONLR - LOG NATIVO\nFecha del archivo: "
+                    + new Date(modified) + "\n\n" + deviceInfo(context) + "\n"
+                    + appInfo(context) + "\n=== SALIDA NATIVA ===\n")
+                    .getBytes("UTF-8"));
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.flush();
+            prefs.edit().putLong(PREF_NATIVE_LOG_TIME, modified).apply();
+        } catch (Exception ignored) { }
+    }
+
+    static File logDirectory(Context context) {
+        return new File(context.getExternalFilesDir(null), "logs");
+    }
+
+    static String deviceInfo(Context context) {
+        android.app.ActivityManager manager =
+                (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        if (manager != null) manager.getMemoryInfo(memory);
+        String cpu = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0
+                ? join(Build.SUPPORTED_ABIS) : "No disponible";
+        return "=== INFORMACION DEL DISPOSITIVO ===\n"
+                + "Fabricante: " + Build.MANUFACTURER + "\n"
+                + "Modelo: " + Build.MODEL + "\n"
+                + "Dispositivo: " + Build.DEVICE + "\n"
+                + "CPU / ABI: " + cpu + "\n"
+                + "GPU: No disponible desde el contexto actual\n"
+                + "RAM total: " + formatBytes(memory.totalMem) + "\n"
+                + "RAM disponible: " + formatBytes(memory.availMem) + "\n"
+                + "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n";
+    }
+
+    static String appInfo(Context context) {
+        String version = "Desconocida";
+        try {
+            android.content.pm.PackageInfo info =
+                    context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            version = info.versionName != null ? info.versionName : String.valueOf(info.versionCode);
+        } catch (Exception ignored) { }
+        return "=== INFORMACION DE DRAGONLR ===\n"
+                + "Paquete: " + context.getPackageName() + "\n"
+                + "Version: " + version + "\n";
+    }
+
+    static File[] listLogs(Context context) {
+        File dir = logDirectory(context);
+        File[] files = dir.listFiles((folder, name) -> name.endsWith(".txt"));
+        if (files == null) return new File[0];
+        java.util.Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        return files;
+    }
+
+    static String read(File file) throws IOException {
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        try (FileInputStream input = new FileInputStream(file)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+        }
+        return output.toString("UTF-8");
+    }
+
+    private static void append(File file, String value) {
+        try (FileOutputStream output = new FileOutputStream(file, true)) {
+            output.write(value.getBytes("UTF-8"));
+            output.flush();
+        } catch (Exception ignored) { }
+    }
+
+    private static String dateNow() {
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
+    }
+
+    private static String formatBytes(long bytes) {
+        return String.format(Locale.getDefault(), "%.2f GB", bytes / 1073741824.0);
+    }
+
+    private static String join(String[] values) {
+        StringBuilder result = new StringBuilder();
+        for (String value : values) {
+            if (result.length() > 0) result.append(", ");
+            result.append(value);
+        }
+        return result.toString();
+    }
+}
