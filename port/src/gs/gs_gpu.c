@@ -72,6 +72,7 @@ static Pipe sPipes[1024];
 static int sPipeCount;
 static uint32_t sPipeKeysPending[1024];
 static int sPipeKeysPendingCount;
+static const char *pipeline_file(void);
 uint64_t gPipeCacheHits, gPipeCacheMisses;
 uint64_t gPipeLinearChecks, gPipeBackendHits, gPipeBackendMisses;
 
@@ -2190,9 +2191,9 @@ static void vk_frame_end(void) {
                         (unsigned long long)gPipeCacheHits / 30, (unsigned long long)gPipeCacheMisses / 30,
                         (unsigned long long)gPipeBackendHits / 30, (unsigned long long)gPipeBackendMisses / 30,
                         (unsigned long long)gPipeLinearChecks / 30);
-                gPipeCacheHits = gPipeCacheMisses = 0;
-                gPipeBackendHits = gPipeBackendMisses = gPipeLinearChecks = 0;
             }
+            gPipeCacheHits = gPipeCacheMisses = 0;
+            gPipeBackendHits = gPipeBackendMisses = gPipeLinearChecks = 0;
             memset(statSum, 0, sizeof(statSum));
             statFrames = 0;
         }
