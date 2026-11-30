@@ -72,7 +72,7 @@ public class LauncherActivity extends Activity {
     private TextView extractionProgressLabel;
     private static final int REQUEST_IMPORT_ISO = 1401;
     private static final int REQUEST_SAVE_LOG = 1402;
-custom request ids    private String pendingLogText = "";
+    private String pendingLogText = "";
     private static final String PREFS_LIBRARY = "dragonlr_iso_library";
     private static final String PREF_LIBRARY_JSON = "entries";
     private static final String PREF_SELECTED_FOLDER = "selected_folder";
