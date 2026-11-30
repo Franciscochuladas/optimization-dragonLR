@@ -1394,20 +1394,25 @@ static void video_tab(PortVideo &v) {
     }
     ImGui::SetItemTooltip("Takes effect the next time the game starts.");
     SDL_free(displays);
-    {   // which renderer draws the game: Vulkan (the default) or OpenGL 3.3, for machines without a working Vulkan
-        static const char *const kApi[] = {"Vulkan", "OpenGL"};
-        static int api = -1;
+    {   // Auto prefers Vulkan and falls back to OpenGL if Vulkan cannot initialize on this device.
+        static const char *const kApi[] = {"Automatic", "Vulkan", "OpenGL"};
+        static int api = -1; // UI index: 0 automatic, 1 Vulkan, 2 OpenGL
+        int saved;
         if (api < 0) {
-            api = Port_Setting("gpu_api", 0) == 1 ? 1 : 0;
+            saved = Port_Setting("gpu_api", 2); // automatic is the default
+            api = saved == 0 ? 1 : saved == 1 ? 2 : 0;
         }
-        if (ImGui::Combo("Renderer", &api, kApi, 2)) {
-            Port_SettingSave("gpu_api", api);
+        if (ImGui::Combo("Renderer", &api, kApi, 3)) {
+            saved = api == 1 ? 0 : api == 2 ? 1 : 2;
+            Port_SettingSave("gpu_api", saved);
             Port_SettingsWrite();
         }
-        ImGui::SetItemTooltip("Takes effect the next time the game starts. Both draw the same picture; Vulkan is faster.\n"
-                              "If the chosen one cannot start, the game tries the other.");
-        if (api != (sGL ? 1 : 0)) {
-            ImGui::TextDisabled("Running now: %s. %s from the next start.", kApi[sGL ? 1 : 0], kApi[api]);
+        ImGui::SetItemTooltip("Automatic detects which renderer can run on this device: it tries Vulkan first, then OpenGL if needed.\n"
+                              "You can also force either renderer. Takes effect the next time the game starts.");
+        if (api == 0) {
+            ImGui::TextDisabled("Automatic selection. Running now: %s.", sGL ? "OpenGL" : "Vulkan");
+        } else if (api != (sGL ? 2 : 1)) {
+            ImGui::TextDisabled("Running now: %s. %s from the next start.", sGL ? "OpenGL" : "Vulkan", kApi[api]);
         }
         ImGui::TextWrapped("Active GPU: %s", sGpuName);
     }
