@@ -179,15 +179,27 @@ public class LauncherActivity extends Activity {
                 onOptionSelected(option);
             }
         });
+        option.setOnTouchListener((view, event) -> {
+            if (transitioning) return false;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    highlightOption(option);
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (highlightedOption == option) clearHighlight();
+                    break;
+            }
+            // Preserve normal click handling and menu navigation.
+            return false;
+        });
         option.setOnHoverListener((view, event) -> {
-            if (transitioning) return true;
+            if (transitioning) return false;
             if (event.getActionMasked() == MotionEvent.ACTION_HOVER_ENTER
                     || event.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE) {
-                clearHighlight();
-                highlightedOption = option;
-                option.setTextColor(HIGHLIGHT_COLOR);
-                option.setShadowLayer(dp(12), 0, 0, HIGHLIGHT_COLOR);
-            } else if (event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT) {
+                highlightOption(option);
+            } else if (event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT
+                    && highlightedOption == option) {
                 clearHighlight();
             }
             return false;
@@ -980,18 +992,19 @@ public class LauncherActivity extends Activity {
         return null;
     }
 
-    private void updateHighlight(LinearLayout column, float x, float y) {
-        TextView target = findOptionAt(column, x, y);
-        if (highlightedOption == target) return;
+    private void highlightOption(TextView option) {
+        if (option == null || !option.isEnabled() || highlightedOption == option) return;
         clearHighlight();
-        highlightedOption = target;
-        if (highlightedOption != null) {
-            highlightedOption.setTextColor(HIGHLIGHT_COLOR);
-            highlightedOption.setBackgroundColor(Color.TRANSPARENT);
-            highlightedOption.setShadowLayer(dp(10.25f), 0, 0, Color.rgb(255, 183, 35));
-            highlightedOption.animate().scaleX(1.025f).scaleY(1.025f)
-                    .setDuration(110).start();
-        }
+        highlightedOption = option;
+        option.setTextColor(HIGHLIGHT_COLOR);
+        option.setBackgroundColor(Color.TRANSPARENT);
+        option.setShadowLayer(dp(10.25f), 0, 0, Color.rgb(255, 183, 35));
+        option.animate().scaleX(1.025f).scaleY(1.025f)
+                .setDuration(110).start();
+    }
+
+    private void updateHighlight(LinearLayout column, float x, float y) {
+        highlightOption(findOptionAt(column, x, y));
     }
 
     private void clearHighlight() {
