@@ -89,6 +89,8 @@ static int skip_array(Json *j) {
         if (j->p >= j->end) return 0;
         if (*j->p == ']') { j->p++; return 1; }
         if (*j->p++ != ',') return 0;
+        ws(j);
+        if (j->p < j->end && *j->p == ']') return 0;
     }
 }
 
@@ -108,6 +110,7 @@ static int skip_object(Json *j) {
         if (*j->p == '}') { j->p++; return 1; }
         if (*j->p++ != ',') return 0;
         ws(j);
+        if (j->p < j->end && *j->p == '}') return 0;
     }
 }
 
