@@ -2058,6 +2058,7 @@ public class LauncherActivity extends Activity {
                     .setDuration(110).start();
             highlightedOption = null;
         }
+        highlightedByGamepad = false;
     }
 
     private boolean trackingMenuTouch;
