@@ -949,7 +949,7 @@ static void CharSel_PortDrawModOverlay(void) {
                 if (sPortModCount == 0) {
                     Font_PrintAsciiAt(x, y + 34, "NO INSTALLED FIGHTERS");
                 } else if (!sPortModPortraitValid[side]) {
-                    Font_PrintAsciiAt(x, y + 34, "PORTRAIT NOT AVAILABLE");
+                    Font_PrintAsciiAt(x, y + 154, "PORTRAIT NOT AVAILABLE");
                 }
                 Font_PrintAsciiAt(x, y + 174, "UP/DOWN: BROWSE");
                 Font_PrintAsciiAt(x, y + 194, "CONFIRM: SELECT  CANCEL: BACK");
@@ -963,6 +963,7 @@ static void CharSel_PortDrawModOverlay(void) {
             const PortCharacterInfo *info = PortCharacterRuntime_GetInfo(side);
             if (info != NULL) {
                 char line[112];
+                (void)CharSel_PortLoadModPortrait(side);
                 snprintf(line, sizeof(line), "CUSTOM: %.90s", info->name);
                 Font_PrintAsciiAt(x, 414, line);
             }
@@ -2074,6 +2075,8 @@ void CharSel_Input(s32 *running) {
                 }
             } else if (gPad[i].gamePressed & 0x400) {
                 PortCharacterRuntime_Clear(CS_N);
+                gCharSel->tex[CS_N == 0 ? 23 : 22] = NULL;
+                CS_SIDE->flags &= ~CHARSEL_SIDE_FACE_READY;
                 sPortModBattleBlocked = 0;
                 CS_SIDE->state = CHARSEL_ST_GRID;
                 Snd_PlaySe(1, 2);
@@ -2172,6 +2175,8 @@ void CharSel_Input(s32 *running) {
             } else if (gPad[i].gamePressed & 0x400) {
 #ifdef PORT
                 PortCharacterRuntime_Clear(CS_N);
+                gCharSel->tex[CS_N == 0 ? 23 : 22] = NULL;
+                CS_SIDE->flags &= ~CHARSEL_SIDE_FACE_READY;
                 sPortModBattleBlocked = 0;
 #endif
                 Flash_GotoLabel(CS_REEL, "fl_in", 1);
