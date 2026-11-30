@@ -8,7 +8,7 @@ import json
 import os
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 MAX_BASE_CHARACTER_ID = 0xA0
 MANIFEST_NAME = "character.json"
@@ -20,7 +20,10 @@ def _safe_asset(root: Path, value: object, errors: list[str]) -> None:
         errors.append("each asset path must be a non-empty string")
         return
     rel = Path(value)
-    if rel.is_absolute() or any(part in ("", ".", "..") for part in rel.parts):
+    win = PureWindowsPath(value)
+    if ("\\\\" in value or "\x00" in value or rel.is_absolute() or win.is_absolute() or win.drive
+            or any(part in ("", ".", "..") for part in rel.parts)
+            or any(part in ("", ".", "..") for part in win.parts)):
         errors.append("unsafe asset path (must stay inside the package): %r" % value)
         return
     candidate = root / rel
@@ -56,7 +59,7 @@ def validate(package: Path) -> tuple[list[str], dict]:
     if not isinstance(data, dict):
         return ["manifest root must be a JSON object"], {}
 
-    if data.get("schema") != 1:
+    if isinstance(data.get("schema"), bool) or data.get("schema") != 1:
         errors.append("schema must be 1")
     package_id = data.get("id")
     if not isinstance(package_id, str) or not IDENT_RE.fullmatch(package_id):
