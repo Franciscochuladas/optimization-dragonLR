@@ -30,6 +30,10 @@ void PortCharacters_Init(void);
 int PortCharacters_Count(void);
 const PortCharacterInfo *PortCharacters_Get(int index);
 const PortCharacterInfo *PortCharacters_Find(uint32_t runtime_id);
+/* Resolve the package's independent runtime identity to its base gameplay-table identity.
+   This does not replace or mutate runtime_id and must not be used as a resource ID. */
+int PortCharacters_GetBaseCharacterId(uint32_t runtime_id, int *base_character_id);
+int PortCharacters_IsCustomRuntimeId(uint32_t runtime_id);
 /* Resolves a typed role from resources{} only if it is also listed in assets[] and revalidated. */
 int PortCharacters_ResolveResource(uint32_t runtime_id, PortCharacterResource role,
                                    char *out, unsigned capacity);
