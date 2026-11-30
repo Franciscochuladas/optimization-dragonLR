@@ -452,7 +452,15 @@ public class LauncherActivity extends Activity {
                 for (Uri uri : uris) {
                     String name = displayName(uri);
                     if (!isAllowedModFile(name, section)) continue;
-                    File outputFile = uniqueDestination(destination, name);
+                    File outputFile;
+                    if (section == 1) {
+                        String modName = name.substring(0, name.length() - 4);
+                        File modFolder = uniqueDestination(destination, modName);
+                        if (!modFolder.mkdirs()) throw new java.io.IOException("No se pudo crear la carpeta del Mod Lua.");
+                        outputFile = new File(modFolder, "mod.lua");
+                    } else {
+                        outputFile = uniqueDestination(destination, name);
+                    }
                     try (InputStream input = getContentResolver().openInputStream(uri);
                          FileOutputStream output = new FileOutputStream(outputFile)) {
                         if (input == null) throw new java.io.IOException("No se pudo leer " + name);
