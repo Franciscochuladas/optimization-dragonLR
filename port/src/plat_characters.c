@@ -22,6 +22,26 @@
 #define PORT_CHAR_TOTAL_MAX (512L * 1024L * 1024L)
 #define PORT_CHAR_PATH_MAX 512
 #define PORT_CHAR_DEPTH_MAX 16
+#define PORT_CHAR_FILE_SECTOR 2048L
+
+/* File_Request reads whole sectors into fixed game buffers. These are the actual
+   capacities used by the portrait, fighter model/animation, voice and member-data loaders. */
+static const long sResourceBufferCapacity[PORT_CHAR_RESOURCE_COUNT] = {
+    0x16800L,   /* character-select portrait */
+    0xCE000L,   /* fighter model */
+    0x160800L,  /* animation A */
+    0xCE800L,   /* animation B */
+    0x90800L,   /* character voice bank */
+    0x1000L     /* per-side character data */
+};
+
+static int resource_fits_buffer(PortCharacterResource role, long file_size) {
+    long transfer_size;
+    if (role < 0 || role >= PORT_CHAR_RESOURCE_COUNT || file_size <= 0) return 0;
+    /* File_Request/ADXF transfer complete 2048-byte sectors, not just file_size bytes. */
+    transfer_size = ((file_size + PORT_CHAR_FILE_SECTOR - 1) / PORT_CHAR_FILE_SECTOR) * PORT_CHAR_FILE_SECTOR;
+    return transfer_size <= sResourceBufferCapacity[role];
+}
 
 typedef struct Json {
     const char *p;
@@ -368,7 +388,8 @@ static int validate_resource_roles(const char *data, size_t size, const char *pa
         value.p = b; value.end = e; value.depth = 0;
         if (!string_value(&value, path, sizeof(path)) || value.p != value.end ||
             !safe_relative_path(path) || !asset_is_declared(data, size, path) ||
-            !validate_asset(package_dir, path, &bytes)) return 0;
+            !validate_asset(package_dir, path, &bytes) ||
+            !resource_fits_buffer((PortCharacterResource)i, bytes)) return 0;
     }
     return 1;
 }
@@ -497,7 +518,8 @@ int PortCharacters_ResolveResource(uint32_t runtime_id, PortCharacterResource ro
     value.p = b; value.end = e; value.depth = 0;
     if (!string_value(&value, relative, sizeof(relative)) || value.p != value.end ||
         !safe_relative_path(relative) || !asset_is_declared(data, got, relative) ||
-        !validate_asset(info->directory, relative, &ignored_size)) return 0;
+        !validate_asset(info->directory, relative, &ignored_size) ||
+        !resource_fits_buffer(role, ignored_size)) return 0;
     if (snprintf(out, capacity, "%s/%s", info->directory, relative) >= (int)capacity) {
         out[0] = '\0';
         return 0;
