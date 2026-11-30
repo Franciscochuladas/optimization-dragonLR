@@ -61,10 +61,16 @@ int main(void) {
     CHECK(!PortCharacterRuntime_Bind(-1, id));
     CHECK(!PortCharacterRuntime_Bind(2, id));
     CHECK(!PortCharacterRuntime_Bind(0, 0x80000001u));
-    CHECK(PortCharacterRuntime_Bind(0, id));
+    CHECK(PortCharacterRuntime_BindIndex(0, 0));
+    CHECK(PortCharacterRuntime_BindIndex(1, 0));
+    CHECK(!PortCharacterRuntime_BindIndex(0, -1));
+    CHECK(!PortCharacterRuntime_BindIndex(0, 1));
     CHECK(PortCharacterRuntime_Bind(1, id));
     CHECK(PortCharacterRuntime_IsBound(0));
     CHECK(PortCharacterRuntime_IsBound(1));
+    CHECK(PortCharacterRuntime_GetInfo(0) != NULL);
+    CHECK(strcmp(PortCharacterRuntime_GetInfo(0)->package_id, "runtime.test") == 0);
+    CHECK(PortCharacterRuntime_GetInfo(2) == NULL);
     CHECK(PortCharacterRuntime_Get(0, &got_id, &base));
     CHECK(got_id == id && base == 9);
     CHECK(PortCharacterRuntime_Load(0, PORT_CHAR_RESOURCE_MODEL, &resource));
@@ -77,6 +83,7 @@ int main(void) {
     CHECK(!PortCharacterRuntime_Load(2, PORT_CHAR_RESOURCE_MODEL, &resource));
     PortCharacterRuntime_Clear(0);
     CHECK(!PortCharacterRuntime_IsBound(0));
+    CHECK(PortCharacterRuntime_GetInfo(0) == NULL);
     CHECK(PortCharacterRuntime_IsBound(1));
 
     unlink(manifest);
