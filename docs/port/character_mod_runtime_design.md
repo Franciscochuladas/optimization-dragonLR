@@ -182,3 +182,18 @@ Current manifest contract for this registry stage:
 The asset paths above are illustrative: the registry verifies their existence and bounds, but does not yet interpret or load those resource formats. The Launcher list currently reports package folders and manifest presence; the native registry performs the actual validation at game startup.
 
 **Not implemented yet:** custom character-select cells, battle resource redirection, custom portraits/name rendering, gameplay parameter overrides, new techniques or mechanics, persistence, and online/replay compatibility. A registered metadata entry is not yet a playable character.
+
+
+## Package asset resolver foundation
+
+The registry now exposes `PortCharacters_ResolveAsset(runtime_id, relative, out, capacity)`.
+It resolves a file only when its relative path appears in that package's `assets` array, then
+rechecks the path and file type before returning the package-local full path. The caller must
+provide a bounded output buffer. This keeps package lookup separate from the stock game's
+numeric archive IDs and prevents callers from resolving undeclared files.
+
+This API is the safe boundary for the next loader integration, but it is not yet used by
+`BtlObj_RequestCharaModel`, `BtlLoad_StepChara`, the portrait loader, or the voice loader.
+It does not interpret PS2 resource formats, resize engine buffers, or make a fighter playable.
+The next integration step still requires identifying the exact binary resource contracts and
+mapping each resource role to the game's request sites.
