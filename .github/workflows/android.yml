@@ -32,6 +32,18 @@ jobs:
           sudo apt-get install -y -q llvm-20 llvm-20-dev clang-20 lld-20 glslang-tools ninja-build
           python3 -m pip install --break-system-packages libclang
 
+      - name: Character package native tests
+        run: |
+          cc -std=gnu99 -Wall -Wextra -fsanitize=address,undefined -Iport/include \
+            port/tests/characters/test_character_loader.c \
+            port/src/plat_character_loader.c port/src/plat_character_decode.c \
+            -o /tmp/character_loader_test
+          /tmp/character_loader_test
+          cc -std=gnu99 -Wall -Wextra -fsanitize=address,undefined -Iport/include \
+            port/tests/characters/test_character_decode.c port/src/plat_character_decode.c \
+            -o /tmp/character_decode_test
+          /tmp/character_decode_test
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
