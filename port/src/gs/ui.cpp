@@ -1408,7 +1408,7 @@ static void video_tab(PortVideo &v) {
             Port_SettingsWrite();
         }
         ImGui::SetItemTooltip("Automatic detects which renderer can run on this device: it tries Vulkan first, then OpenGL if needed.\n"
-                              "You can also force either renderer. Takes effect the next time the game starts.");
+                              "You can also choose Vulkan or OpenGL as the preferred renderer. Takes effect the next time the game starts.");
         if (api == 0) {
             ImGui::TextDisabled("Automatic selection. Running now: %s.", sGL ? "OpenGL" : "Vulkan");
         } else if (api != (sGL ? 2 : 1)) {
