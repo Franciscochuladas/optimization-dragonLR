@@ -608,7 +608,7 @@ public class LauncherActivity extends Activity {
 
     private void writeLuaModEnabled(String folder, boolean enabled) throws Exception {
         if (folder == null || folder.isEmpty() || folder.indexOf('=') >= 0
-                || folder.indexOf('\\n') >= 0 || folder.indexOf('\\r') >= 0) {
+                || folder.indexOf('\n') >= 0 || folder.indexOf('\r') >= 0) {
             throw new java.io.IOException("El nombre de este Mod Lua no es compatible con la configuración del motor.");
         }
         File root = getExternalFilesDir(null);
