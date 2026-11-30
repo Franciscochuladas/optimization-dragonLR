@@ -90,6 +90,20 @@ def validate(package: Path) -> tuple[list[str], dict]:
     package_type = data.get("package_type", "replacement")
     if package_type not in ("replacement", "fighter"):
         errors.append("package_type must be 'replacement' or 'fighter'")
+
+    if package_type == "fighter":
+        required_roles = ("portrait", "model", "animation_a", "animation_b", "voice", "side_data")
+        resources = data.get("resources")
+        if not isinstance(resources, dict):
+            errors.append("fighter packages require a resources object")
+        else:
+            for role in required_roles:
+                value = resources.get(role)
+                if not isinstance(value, str) or not value.strip():
+                    errors.append("resources.%s must be a package-relative asset path" % role)
+                elif not isinstance(assets, list) or value not in assets:
+                    errors.append("resources.%s must also be declared in assets" % role)
+
     return errors, data
 
 
@@ -105,7 +119,7 @@ def main() -> int:
         return 1
     print("Character package: VALID (metadata and files only)")
     if data.get("package_type", "replacement") == "fighter":
-        print(" Runtime registry: metadata discovery only; not selectable or battle-loadable yet.")
+        print(" Runtime registry: metadata and typed resource roles validated; still not selectable or battle-loadable.")
     print(" Name: %s" % data["name"])
     print(" ID: %s" % data["id"])
     print(" Base roster ID: 0x%02X" % data["base_character_id"])
