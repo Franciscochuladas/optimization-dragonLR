@@ -37,6 +37,11 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.BufferedReader;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import android.util.AtomicFile;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.ArrayList;
@@ -326,13 +331,13 @@ public class LauncherActivity extends Activity {
         addModImportActions(content, section);
 
         if (section == 1) {
-            addSettingNote(content, "Scripts Lua detectados en la carpeta que utiliza el motor. Su activación y configuración se realiza dentro del juego, en F1 > Mods.");
+            addSettingNote(content, "Activa o desactiva cada Mod Lua desde aquí. El estado se guarda en bt3_mods.txt y el motor lo aplica al iniciar el juego. F1 > Mods conserva sus ajustes internos.");
             addSettingNote(content, "Ruta: gamedata/mods");
             addLuaMods(content, sharedModsDirectory());
         } else if (section == 2) {
             addSettingNote(content, "Reemplazos de texturas mediante las rutas originales del juego.");
             addSettingNote(content, "Ruta: gamedata/mods");
-            addExistingFiles(content, sharedModsDirectory(), true);
+            addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 3) {
             addSettingNote(content, "Los modelos se reemplazan mediante los archivos e identificadores originales del juego. No existe una carpeta independiente para ellos.");
             addSettingNote(content, "Ruta compartida: gamedata/mods");
@@ -348,7 +353,7 @@ public class LauncherActivity extends Activity {
         } else {
             addSettingNote(content, "Canciones detectadas por el sistema nativo de música. Los archivos nuevos se incorporan al iniciar el juego.");
             addSettingNote(content, "Ruta: songs");
-            addExistingFiles(content, songsDirectory(), false);
+            addExistingFiles(content, songsDirectory(), section);
         }
         currentMenuRoot.addView(panelRoot);
         activeSidePanel = panelRoot;
@@ -572,6 +577,207 @@ public class LauncherActivity extends Activity {
         return new File(new File(root, "gamedata"), "stages");
     }
 
+    private File disabledModsDirectory(int section) {
+        File root = getExternalFilesDir(null);
+        if (root == null) return null;
+        String folder = section == 1 ? "lua"
+                : section >= 2 && section <= 4 ? "replacements"
+                : section == 5 ? "stages" : "songs";
+        return new File(new File(root, ".dragonlr-disabled"), folder);
+    }
+
+    private boolean isLuaModEnabled(String folder) {
+        File root = getExternalFilesDir(null);
+        if (root == null) return false;
+        File settings = new File(root, "bt3_mods.txt");
+        if (!settings.isFile()) return false;
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(settings), "UTF-8"))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                int equals = line.indexOf('=');
+                if (equals > 0 && line.substring(0, equals).trim().equals(folder)) {
+                    return Double.parseDouble(line.substring(equals + 1).trim()) != 0.0;
+                }
+            }
+        } catch (Exception error) {
+            DiagnosticsManager.record("No se pudo leer el estado del Mod Lua: " + error.getMessage());
+        }
+        return false;
+    }
+
+    private void writeLuaModEnabled(String folder, boolean enabled) throws Exception {
+        if (folder == null || folder.isEmpty() || folder.indexOf('=') >= 0
+                || folder.indexOf('\\n') >= 0 || folder.indexOf('\\r') >= 0) {
+            throw new java.io.IOException("El nombre de este Mod Lua no es compatible con la configuración del motor.");
+        }
+        File root = getExternalFilesDir(null);
+        if (root == null) throw new java.io.IOException("No se puede acceder al almacenamiento de la app.");
+        File settings = new File(root, "bt3_mods.txt");
+        List<String> lines = new ArrayList<>();
+        boolean replaced = false;
+        if (settings.isFile()) {
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(settings), "UTF-8"))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    int equals = line.indexOf('=');
+                    String key = equals > 0 ? line.substring(0, equals).trim() : "";
+                    if (key.equals(folder)) {
+                        if (!replaced) lines.add(folder + "=" + (enabled ? "1" : "0"));
+                        replaced = true;
+                    } else {
+                        lines.add(line);
+                    }
+                }
+            }
+        }
+        if (!replaced) lines.add(folder + "=" + (enabled ? "1" : "0"));
+        AtomicFile atomic = new AtomicFile(settings);
+        FileOutputStream output = null;
+        try {
+            output = atomic.startWrite();
+            OutputStreamWriter writer = new OutputStreamWriter(output, "UTF-8");
+            for (String line : lines) {
+                writer.write(line);
+                writer.write("\\n");
+            }
+            writer.flush();
+            atomic.finishWrite(output);
+        } catch (Exception error) {
+            if (output != null) atomic.failWrite(output);
+            throw error;
+        }
+    }
+
+    private void removeLuaModSettings(String folder) {
+        File root = getExternalFilesDir(null);
+        if (root == null) return;
+        File settings = new File(root, "bt3_mods.txt");
+        if (!settings.isFile()) return;
+        List<String> lines = new ArrayList<>();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(settings), "UTF-8"))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                int equals = line.indexOf('=');
+                String key = equals > 0 ? line.substring(0, equals).trim() : "";
+                if (!key.equals(folder) && !key.startsWith(folder + ".")) lines.add(line);
+            }
+            AtomicFile atomic = new AtomicFile(settings);
+            FileOutputStream output = atomic.startWrite();
+            try {
+                OutputStreamWriter writer = new OutputStreamWriter(output, "UTF-8");
+                for (String line : lines) {
+                    writer.write(line);
+                    writer.write("\\n");
+                }
+                writer.flush();
+                atomic.finishWrite(output);
+            } catch (Exception error) {
+                atomic.failWrite(output);
+                throw error;
+            }
+        } catch (Exception error) {
+            DiagnosticsManager.record("No se pudo limpiar la configuración del Mod Lua: " + error.getMessage());
+        }
+    }
+
+    private File resolveManagedPath(File base, String relative) throws Exception {
+        if (base == null || relative == null || relative.isEmpty()) {
+            throw new java.io.IOException("Ruta de mod no válida.");
+        }
+        File canonicalBase = base.getCanonicalFile();
+        File target = new File(canonicalBase, relative).getCanonicalFile();
+        String prefix = canonicalBase.getPath() + File.separator;
+        if (!target.getPath().startsWith(prefix)) {
+            throw new java.io.IOException("La ruta del mod sale de su carpeta permitida.");
+        }
+        return target;
+    }
+
+    private void toggleManagedFile(int section, String relative, boolean currentlyActive) {
+        File activeRoot = section >= 1 && section <= 4 ? sharedModsDirectory()
+                : section == 5 ? stagesDirectory() : songsDirectory();
+        File disabledRoot = disabledModsDirectory(section);
+        try {
+            File from = resolveManagedPath(currentlyActive ? activeRoot : disabledRoot, relative);
+            File to = resolveManagedPath(currentlyActive ? disabledRoot : activeRoot, relative);
+            if (!from.exists()) throw new java.io.IOException("El archivo ya no existe.");
+            if (to.exists()) throw new java.io.IOException("Ya existe un archivo con ese nombre en el destino.");
+            File parent = to.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                throw new java.io.IOException("No se pudo preparar la carpeta de destino.");
+            }
+            if (!from.renameTo(to)) throw new java.io.IOException("Android no pudo mover el archivo.");
+            Toast.makeText(this, currentlyActive ? "Contenido desactivado." : "Contenido activado.",
+                    Toast.LENGTH_SHORT).show();
+            showModsPanel(section);
+        } catch (Exception error) {
+            Toast.makeText(this, "No se pudo cambiar el estado: " + error.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void confirmDeleteManaged(int section, File target, String label, String luaFolder) {
+        new AlertDialog.Builder(this)
+                .setTitle("Eliminar contenido")
+                .setMessage("¿Eliminar definitivamente \"" + label + "\"? Esta acción no se puede deshacer.")
+                .setNegativeButton("CANCELAR", null)
+                .setPositiveButton("ELIMINAR", (dialog, which) -> {
+                    try {
+                        File allowedRoot = section == 1 ? sharedModsDirectory()
+                                : section >= 2 && section <= 4 ? sharedModsDirectory()
+                                : section == 5 ? stagesDirectory() : songsDirectory();
+                        File disabledRoot = disabledModsDirectory(section);
+                        String allowed = target.getCanonicalPath();
+                        String activePrefix = allowedRoot.getCanonicalPath() + File.separator;
+                        String disabledPrefix = disabledRoot.getCanonicalPath() + File.separator;
+                        if (!allowed.startsWith(activePrefix) && !allowed.startsWith(disabledPrefix)) {
+                            throw new java.io.IOException("La ruta no pertenece a la biblioteca de mods.");
+                        }
+                        deleteRecursively(target);
+                        if (target.exists()) throw new java.io.IOException("No se pudo eliminar el contenido.");
+                        if (luaFolder != null) removeLuaModSettings(luaFolder);
+                        Toast.makeText(this, "Contenido eliminado.", Toast.LENGTH_SHORT).show();
+                        showModsPanel(section);
+                    } catch (Exception error) {
+                        Toast.makeText(this, "No se pudo eliminar: " + error.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
+                }).show();
+    }
+
+    private void addManagedRow(LinearLayout content, String label, String action,
+                               Runnable onAction, Runnable onDelete) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(5), dp(4), dp(5));
+        TextView name = createPanelText(label, 10, NORMAL_COLOR);
+        name.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        name.setMaxLines(3);
+        row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView toggle = createPanelText(action, 10, HIGHLIGHT_COLOR);
+        toggle.setGravity(Gravity.CENTER);
+        toggle.setPadding(dp(7), dp(7), dp(7), dp(7));
+        toggle.setFocusable(true);
+        toggle.setClickable(true);
+        toggle.setOnClickListener(v -> onAction.run());
+        row.addView(toggle, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        TextView remove = createPanelText("ELIMINAR", 10, Color.rgb(255, 120, 120));
+        remove.setGravity(Gravity.CENTER);
+        remove.setPadding(dp(7), dp(7), dp(3), dp(7));
+        remove.setFocusable(true);
+        remove.setClickable(true);
+        remove.setOnClickListener(v -> onDelete.run());
+        row.addView(remove, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        content.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
     private void addLuaMods(LinearLayout content, File directory) {
         if (directory == null || !directory.isDirectory()) {
             addSettingNote(content, "Todavía no hay carpetas de Mods Lua instaladas.");
@@ -586,7 +792,21 @@ public class LauncherActivity extends Activity {
         int count = 0;
         for (File entry : entries) {
             if (entry.isDirectory() && new File(entry, "mod.lua").isFile()) {
-                addSettingNote(content, "• " + entry.getName());
+                String folder = entry.getName();
+                boolean enabled = isLuaModEnabled(folder);
+                addManagedRow(content, folder, enabled ? "DESACTIVAR" : "ACTIVAR",
+                        () -> {
+                            try {
+                                writeLuaModEnabled(folder, !enabled);
+                                Toast.makeText(this, enabled ? "Mod Lua desactivado." : "Mod Lua activado para el próximo inicio.",
+                                        Toast.LENGTH_LONG).show();
+                                showModsPanel(1);
+                            } catch (Exception error) {
+                                Toast.makeText(this, "No se pudo cambiar el estado: " + error.getMessage(),
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        },
+                        () -> confirmDeleteManaged(1, entry, folder, folder));
                 count++;
                 if (count >= 100) break;
             }
@@ -596,51 +816,48 @@ public class LauncherActivity extends Activity {
     }
 
     private void addStageFiles(LinearLayout content, File directory) {
-        if (directory == null || !directory.isDirectory()) {
-            addSettingNote(content, "Todavía no hay escenarios añadidos.");
-            return;
-        }
-        File[] entries = directory.listFiles();
-        if (entries == null) {
-            addSettingNote(content, "No se pudo leer la carpeta de escenarios.");
-            return;
-        }
-        java.util.Arrays.sort(entries, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
-        int count = 0;
-        for (File entry : entries) {
-            if (entry.isFile() && entry.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".unk")) {
-                addSettingNote(content, "• " + entry.getName());
-                count++;
-                if (count >= 100) break;
+        addSettingNote(content, "ACTIVOS");
+        int count = addManagedFilesFromDirectory(content, directory, 5, false);
+        addSettingNote(content, "DESACTIVADOS");
+        count += addManagedFilesFromDirectory(content, disabledModsDirectory(5), 5, true);
+        if (count == 0) addSettingNote(content, "Todavía no hay escenarios añadidos.");
+        File manifest = directory == null ? null : new File(directory, "maps.txt");
+        if (manifest != null && manifest.isFile()) addSettingNote(content, "Manifiesto detectado: maps.txt");
+    }
+
+    private int addManagedFilesFromDirectory(LinearLayout content, File base, int section, boolean disabled) {
+        if (base == null || !base.isDirectory()) return 0;
+        List<String> files = new ArrayList<>();
+        collectManagedFiles(base, base, files, section, 0);
+        int shown = 0;
+        for (String relative : files) {
+            try {
+                File entry = resolveManagedPath(base, relative);
+                addManagedRow(content, relative, disabled ? "ACTIVAR" : "DESACTIVAR",
+                        () -> toggleManagedFile(section, relative, !disabled),
+                        () -> confirmDeleteManaged(section, entry, relative, null));
+                shown++;
+                if (shown >= 100) break;
+            } catch (Exception error) {
+                DiagnosticsManager.record("Se omitió una ruta de mod no válida: " + error.getMessage());
             }
         }
-        File manifest = new File(directory, "maps.txt");
-        if (manifest.isFile()) addSettingNote(content, "Manifiesto detectado: maps.txt");
-        if (count == 0) addSettingNote(content, "Todavía no hay archivos .unk instalados.");
-        else if (count >= 100) addSettingNote(content, "Se muestran los primeros 100 escenarios.");
+        if (shown >= 100) addSettingNote(content, "Se muestran los primeros 100 archivos.");
+        return shown;
     }
 
-    private void addExistingFiles(LinearLayout content, File directory, boolean textures) {
-        if (directory == null || !directory.isDirectory()) {
-            addSettingNote(content, textures
-                    ? "Todavía no hay archivos de reemplazo instalados."
-                    : "Todavía no hay canciones añadidas.");
-            return;
-        }
-        List<String> files = new ArrayList<>();
-        collectExistingFiles(directory, directory, files, textures, 0);
-        if (files.isEmpty()) {
-            addSettingNote(content, textures
-                    ? "Todavía no hay archivos de reemplazo instalados."
-                    : "Todavía no hay canciones añadidas.");
-            return;
-        }
-        for (String file : files) addSettingNote(content, "• " + file);
-        if (files.size() >= 100) addSettingNote(content, "Se muestran los primeros 100 archivos.");
+    private void addExistingFiles(LinearLayout content, File directory, int section) {
+        String empty = section == 6 ? "Todavía no hay canciones añadidas."
+                : "Todavía no hay archivos de reemplazo instalados.";
+        addSettingNote(content, "ACTIVOS");
+        int count = addManagedFilesFromDirectory(content, directory, section, false);
+        addSettingNote(content, "DESACTIVADOS");
+        count += addManagedFilesFromDirectory(content, disabledModsDirectory(section), section, true);
+        if (count == 0) addSettingNote(content, empty);
     }
 
-    private void collectExistingFiles(File base, File current, List<String> files,
-                                      boolean textures, int depth) {
+    private void collectManagedFiles(File base, File current, List<String> files,
+                                     int section, int depth) {
         if (depth > 12 || files.size() >= 100) return;
         File[] entries = current.listFiles();
         if (entries == null) return;
@@ -648,10 +865,19 @@ public class LauncherActivity extends Activity {
         for (File entry : entries) {
             if (files.size() >= 100) return;
             if (entry.isDirectory()) {
-                collectExistingFiles(base, entry, files, textures, depth + 1);
-            } else if (entry.isFile() && (textures || isSupportedSong(entry.getName()))) {
-                String relative = base.toURI().relativize(entry.toURI()).getPath();
-                files.add(relative.isEmpty() ? entry.getName() : relative);
+                if (section >= 2 && section <= 4
+                        && new File(entry, "mod.lua").isFile()) continue;
+                if (section == 5) continue; // The stage loader scans .unk files at the root.
+                collectManagedFiles(base, entry, files, section, depth + 1);
+            } else if (entry.isFile()) {
+                String lower = entry.getName().toLowerCase(java.util.Locale.ROOT);
+                boolean accepted = section >= 2 && section <= 4
+                        || section == 5 && lower.endsWith(".unk")
+                        || section == 6 && isSupportedSong(lower);
+                if (accepted) {
+                    String relative = base.toURI().relativize(entry.toURI()).getPath();
+                    files.add(relative.isEmpty() ? entry.getName() : relative);
+                }
             }
         }
     }
