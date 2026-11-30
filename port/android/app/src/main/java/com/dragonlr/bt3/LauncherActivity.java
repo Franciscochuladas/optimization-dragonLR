@@ -203,7 +203,7 @@ public class LauncherActivity extends Activity {
             if (transitioning) return false;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    highlightOption(option);
+                    highlightOption(option, false);
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
@@ -217,7 +217,7 @@ public class LauncherActivity extends Activity {
             if (transitioning) return false;
             if (event.getActionMasked() == MotionEvent.ACTION_HOVER_ENTER
                     || event.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE) {
-                highlightOption(option);
+                highlightOption(option, false);
             } else if (event.getActionMasked() == MotionEvent.ACTION_HOVER_EXIT
                     && highlightedOption == option) {
                 clearHighlight();
@@ -2018,13 +2018,24 @@ public class LauncherActivity extends Activity {
         return frame;
     }
 
-    private void highlightOption(TextView option) {
-        if (option == null || !option.isEnabled() || highlightedOption == option) return;
+    private boolean highlightedByGamepad;
+
+    private void highlightOption(TextView option, boolean gamepadSelection) {
+        if (option == null || !option.isEnabled()) return;
+        if (highlightedOption == option) {
+            if (highlightedByGamepad != gamepadSelection) {
+                highlightedByGamepad = gamepadSelection;
+                option.setBackground(gamepadSelection
+                        ? createGoldSelectionFrame() : null);
+            }
+            return;
+        }
         clearHighlight();
         highlightedOption = option;
+        highlightedByGamepad = gamepadSelection;
         option.setTextColor(HIGHLIGHT_COLOR);
-        option.setBackground(createGoldSelectionFrame());
-        // Sin halo: la línea dorada es el único contorno del resaltado.
+        // El marco fino dorado se reserva exclusivamente para la navegación con mando.
+        option.setBackground(gamepadSelection ? createGoldSelectionFrame() : null);
         option.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
         option.animate().cancel();
         option.setScaleX(1f);
@@ -2034,7 +2045,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void updateHighlight(LinearLayout column, float x, float y) {
-        highlightOption(findOptionAt(column, x, y));
+        highlightOption(findOptionAt(column, x, y), false);
     }
 
     private void clearHighlight() {
@@ -2150,18 +2161,18 @@ public class LauncherActivity extends Activity {
         switch (keyCode) {
             case android.view.KeyEvent.KEYCODE_DPAD_UP:
                 TextView up = gamepadOption(-1);
-                if (up != null) highlightOption(up);
+                if (up != null) highlightOption(up, true);
                 return true;
             case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
                 TextView down = gamepadOption(1);
-                if (down != null) highlightOption(down);
+                if (down != null) highlightOption(down, true);
                 return true;
             case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
             case android.view.KeyEvent.KEYCODE_ENTER:
             case android.view.KeyEvent.KEYCODE_BUTTON_A:
                 if (highlightedOption == null) {
                     TextView first = gamepadOption(1);
-                    if (first != null) highlightOption(first);
+                    if (first != null) highlightOption(first, true);
                 } else {
                     TextView selected = highlightedOption;
                     clearHighlight();
