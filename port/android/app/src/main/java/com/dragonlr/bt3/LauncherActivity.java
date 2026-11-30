@@ -362,7 +362,7 @@ public class LauncherActivity extends Activity {
             addSettingNote(content, "Ruta: stages");
             addStageFiles(content, stagesDirectory());
         } else if (section == 6) {
-            addSettingNote(content, "Formatos de audio aceptados: .mp3, .wav, .flac y .adx. Las canciones nuevas se detectan al iniciar el juego.");
+            addSettingNote(content, "Formatos: .mp3, .wav, .flac y .adx; también .m4a, que se convierte a WAV durante la importación. Las canciones nuevas se detectan al iniciar el juego.");
             addSettingNote(content, "Ruta: songs");
             addExistingFiles(content, songsDirectory(), section);
         } else {
@@ -687,6 +687,7 @@ public class LauncherActivity extends Activity {
                     // No filtrar por extensión: las carpetas de mods pueden incluir manifiestos y recursos auxiliares.
                     Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
                     name = normalizeSongImportName(fileUri, name, section);
+                    child = new File(destination, new File(name).getName());
                     if (section == 6 && name.toLowerCase(java.util.Locale.ROOT).endsWith(".m4a")) {
                         importSongUri(fileUri, name, destination);
                         imported[0]++;
