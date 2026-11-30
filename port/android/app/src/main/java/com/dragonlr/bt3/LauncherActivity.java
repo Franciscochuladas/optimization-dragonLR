@@ -529,15 +529,15 @@ public class LauncherActivity extends Activity {
             int entries = 0;
             long totalBytes = 0L;
             byte[] buffer = new byte[65536];
-            try (InputStream raw = getContentResolver().openInputStream(uri);
-                 ZipInputStream zip = new ZipInputStream(raw)) {
-                if (raw == null) throw new java.io.IOException("No se pudo abrir " + archiveName);
+            InputStream raw = getContentResolver().openInputStream(uri);
+            if (raw == null) throw new java.io.IOException("No se pudo abrir " + archiveName);
+            try (ZipInputStream zip = new ZipInputStream(raw)) {
                 ZipEntry entry;
                 while ((entry = zip.getNextEntry()) != null) {
                     if (++entries > 4096) throw new java.io.IOException("El .pak supera el límite de 4096 elementos.");
                     String entryName = entry.getName();
                     if (entryName == null || entryName.isEmpty()
-                            || entryName.indexOf(String.fromCharCode(0)) >= 0) {
+                            || entryName.indexOf(0) >= 0) {
                         throw new java.io.IOException("El .pak contiene una ruta vacía o no válida.");
                     }
                     String normalized = entryName.replace('\\', '/');
@@ -551,6 +551,9 @@ public class LauncherActivity extends Activity {
                         }
                     }
                     File output = new File(staging, normalized);
+                    if (output.exists() && !entry.isDirectory()) {
+                        throw new java.io.IOException("El .pak contiene rutas duplicadas.");
+                    }
                     String rootPath = staging.getCanonicalPath() + File.separator;
                     String outputPath = output.getCanonicalPath();
                     if (!outputPath.startsWith(rootPath) && !outputPath.equals(staging.getCanonicalPath())) {
