@@ -4,6 +4,11 @@ The port can **add tracks** to the music ("BGM") list shown in the menu. A song 
 flac, or the game's own ADX): the port gives it its own entry in the list, with its name, and plays it — an
 mp3/wav/flac as it is, through miniaudio; an ADX with the game's own decoder.
 
+On Android, the Launcher also accepts `.m4a` files. During import it uses Android's `MediaExtractor`/`MediaCodec`
+to decode a supported audio track to PCM16 WAV; the game then plays that WAV through the existing miniaudio path.
+This is an import-time conversion, not native M4A decoding in miniaudio. Support depends on the Android device having
+a decoder for the M4A track's codec (commonly AAC); unsupported tracks are rejected with an import error.
+
 Everything is driven by a **manifest** (`<data>/songs/songs.txt`) that the port reads at start-up. No code
 change and no environment variable is needed.
 
@@ -40,6 +45,16 @@ folder.
   is mastered quieter: the game's ADX music is loud and a file dropped in from outside usually is not. A native stream
   is therefore lifted **1.5x (+3.5 dB)**. `BT3_MA_GAIN=<n>` sets it (a multiplier: 1 is off, 2 is twice as loud). Above
   about 2 a file already near full scale clips, as the engine does not compress.
+
+## Android Launcher import
+
+- `.mp3`, `.wav`, `.flac` and `.adx` are copied into the songs folder unchanged.
+- `.m4a` is accepted by the Android Launcher and decoded at import time to a sibling `.wav` file using Android's
+  platform media decoder. The converted WAV is what the game indexes and plays. This currently targets codecs
+  available through the device's `MediaCodec` implementation; M4A is a container, so not every codec/device is
+  guaranteed to decode every file.
+- Android document providers sometimes omit filename extensions. For songs, the Launcher uses the provider MIME type
+  as a fallback to recognize MP3, WAV, FLAC and M4A.
 
 ## The name in the game's own lettering (main line)
 
