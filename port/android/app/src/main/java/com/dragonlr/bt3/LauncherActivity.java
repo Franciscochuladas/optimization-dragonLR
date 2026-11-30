@@ -232,9 +232,13 @@ public class LauncherActivity extends Activity {
     private void showModsMenu() {
         FrameLayout root = createMenuRoot(true);
         addMenuOption(currentMenuColumn, "Mods", true);
+        addMenuOption(currentMenuColumn, "Mods Lua", true);
         addMenuOption(currentMenuColumn, "Texturas", true);
+        addMenuOption(currentMenuColumn, "Modelos", true);
+        addMenuOption(currentMenuColumn, "Voces", true);
+        addMenuOption(currentMenuColumn, "Escenarios", true);
         addMenuOption(currentMenuColumn, "Musicas", true);
-        TextView note = createPanelText("MODS\\n\\nEsta sección tendrá una estructura propia. Su construcción se realizará en una etapa posterior.",
+        TextView note = createPanelText("MODS\\n\\nLa sección Mods queda reservada para el futuro sistema de compatibilidad. Las funciones nativas están disponibles por separado.",
                 15, Color.LTGRAY);
         note.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         note.setGravity(Gravity.TOP);
@@ -243,7 +247,7 @@ public class LauncherActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         currentMenuRoot = root;
         menuScreen = 5;
-        activePanel = 1;
+        activePanel = 0;
         activeSidePanel = null;
         setContentView(root);
         applyImmersiveMode();
@@ -278,7 +282,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void showModsPanel(int section) {
-        if (menuScreen != 5 || currentMenuRoot == null || (section != 2 && section != 3)) return;
+        if (menuScreen != 5 || currentMenuRoot == null || section < 1 || section > 6) return;
         if (activeSidePanel != null) currentMenuRoot.removeView(activeSidePanel);
         activePanel = section;
         FrameLayout panelRoot = new FrameLayout(this);
@@ -303,13 +307,38 @@ public class LauncherActivity extends Activity {
         panelRoot.addView(scroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        boolean textures = section == 2;
-        content.addView(createPanelText(textures ? "TEXTURAS" : "MÚSICAS", 23, HIGHLIGHT_COLOR),
+        String heading;
+        switch (section) {
+            case 1: heading = "MODS LUA"; break;
+            case 2: heading = "TEXTURAS"; break;
+            case 3: heading = "MODELOS"; break;
+            case 4: heading = "VOCES"; break;
+            case 5: heading = "ESCENARIOS"; break;
+            default: heading = "MÚSICAS"; break;
+        }
+        content.addView(createPanelText(heading, 23, HIGHLIGHT_COLOR),
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
-        if (textures) {
-            addSettingNote(content, "Contenido detectado en la carpeta de reemplazos que ya utiliza el motor. No se crea otro sistema de texturas.");
+
+        if (section == 1) {
+            addSettingNote(content, "Scripts Lua detectados en la carpeta que utiliza el motor. Su activación y configuración se realiza dentro del juego, en F1 > Mods.");
+            addSettingNote(content, "Ruta: gamedata/mods");
+            addLuaMods(content, sharedModsDirectory());
+        } else if (section == 2) {
+            addSettingNote(content, "Reemplazos de texturas mediante las rutas originales del juego.");
             addSettingNote(content, "Ruta: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), true);
+        } else if (section == 3) {
+            addSettingNote(content, "Los modelos se reemplazan mediante los archivos e identificadores originales del juego. No existe una carpeta independiente para ellos.");
+            addSettingNote(content, "Ruta compartida: gamedata/mods");
+            addExistingFiles(content, sharedModsDirectory(), true);
+        } else if (section == 4) {
+            addSettingNote(content, "Las voces utilizan el mismo sistema de reemplazo por ruta e identificador que los demás archivos del juego.");
+            addSettingNote(content, "Ruta compartida: gamedata/mods");
+            addExistingFiles(content, sharedModsDirectory(), true);
+        } else if (section == 5) {
+            addSettingNote(content, "Escenarios añadidos por el sistema nativo. El motor reconoce archivos .unk y el manifiesto opcional maps.txt.");
+            addSettingNote(content, "Ruta: stages");
+            addStageFiles(content, stagesDirectory());
         } else {
             addSettingNote(content, "Canciones detectadas por el sistema nativo de música. Los archivos nuevos se incorporan al iniciar el juego.");
             addSettingNote(content, "Ruta: songs");
@@ -320,6 +349,62 @@ public class LauncherActivity extends Activity {
         panelRoot.setTranslationX(dp(90));
         panelRoot.setAlpha(0f);
         panelRoot.animate().translationX(0f).alpha(1f).setDuration(TRANSITION_IN_DURATION).start();
+    }
+
+    private File stagesDirectory() {
+        File root = getExternalFilesDir(null);
+        if (root == null) return null;
+        File nearby = new File(root, "stages");
+        if (nearby.isDirectory()) return nearby;
+        return new File(new File(root, "gamedata"), "stages");
+    }
+
+    private void addLuaMods(LinearLayout content, File directory) {
+        if (directory == null || !directory.isDirectory()) {
+            addSettingNote(content, "Todavía no hay carpetas de Mods Lua instaladas.");
+            return;
+        }
+        File[] entries = directory.listFiles();
+        if (entries == null) {
+            addSettingNote(content, "No se pudo leer la carpeta de Mods Lua.");
+            return;
+        }
+        java.util.Arrays.sort(entries, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        int count = 0;
+        for (File entry : entries) {
+            if (entry.isDirectory() && new File(entry, "mod.lua").isFile()) {
+                addSettingNote(content, "• " + entry.getName());
+                count++;
+                if (count >= 100) break;
+            }
+        }
+        if (count == 0) addSettingNote(content, "Todavía no hay Mods Lua instalados.");
+        else if (count >= 100) addSettingNote(content, "Se muestran los primeros 100 mods.");
+    }
+
+    private void addStageFiles(LinearLayout content, File directory) {
+        if (directory == null || !directory.isDirectory()) {
+            addSettingNote(content, "Todavía no hay escenarios añadidos.");
+            return;
+        }
+        File[] entries = directory.listFiles();
+        if (entries == null) {
+            addSettingNote(content, "No se pudo leer la carpeta de escenarios.");
+            return;
+        }
+        java.util.Arrays.sort(entries, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        int count = 0;
+        for (File entry : entries) {
+            if (entry.isFile() && entry.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".unk")) {
+                addSettingNote(content, "• " + entry.getName());
+                count++;
+                if (count >= 100) break;
+            }
+        }
+        File manifest = new File(directory, "maps.txt");
+        if (manifest.isFile()) addSettingNote(content, "Manifiesto detectado: maps.txt");
+        if (count == 0) addSettingNote(content, "Todavía no hay archivos .unk instalados.");
+        else if (count >= 100) addSettingNote(content, "Se muestran los primeros 100 escenarios.");
     }
 
     private void addExistingFiles(LinearLayout content, File directory, boolean textures) {
@@ -1222,9 +1307,13 @@ public class LauncherActivity extends Activity {
                     currentMenuRoot.removeView(activeSidePanel);
                     activeSidePanel = null;
                 }
-                activePanel = 1;
-            } else if ("Texturas".contentEquals(option.getText())) showModsPanel(2);
-            else if ("Musicas".contentEquals(option.getText())) showModsPanel(3);
+                activePanel = 0;
+            } else if ("Mods Lua".contentEquals(option.getText())) showModsPanel(1);
+            else if ("Texturas".contentEquals(option.getText())) showModsPanel(2);
+            else if ("Modelos".contentEquals(option.getText())) showModsPanel(3);
+            else if ("Voces".contentEquals(option.getText())) showModsPanel(4);
+            else if ("Escenarios".contentEquals(option.getText())) showModsPanel(5);
+            else if ("Musicas".contentEquals(option.getText())) showModsPanel(6);
         } else if (menuScreen == 4) {
             if ("Pantalla".contentEquals(option.getText())) showSettingsPanel(1);
             else if ("Efectos".contentEquals(option.getText())) showSettingsPanel(2);
