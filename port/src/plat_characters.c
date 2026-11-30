@@ -141,6 +141,8 @@ static int skip_object(Json *j) {
 /* Used only when skipping a JSON string whose value is not needed. */
 static int skip_long_string(Json *j) {
     int escaped = 0;
+    /* The cursor points at the opening quote; consume it before scanning content. */
+    if (j->p >= j->end || *j->p++ != '"') return 0;
     while (j->p < j->end) {
         char c = *j->p++;
         if (escaped) escaped = 0;
