@@ -418,18 +418,32 @@ static int load_package(const char *dir, const char *folder, CharPackage *pkg) {
     fclose(fp);
     if (got != (size_t)st.st_size) return 0;
     data[got] = '\0';
-    if (!read_int_field(data, got, "schema", &schema) || schema != 2 ||
-        !read_string_field(data, got, "package_type", type, sizeof(type)) || strcmp(type, "fighter") != 0 ||
-        !read_string_field(data, got, "id", pkg->info.package_id, sizeof(pkg->info.package_id)) ||
-        !valid_id(pkg->info.package_id) ||
-        !read_string_field(data, got, "name", pkg->info.name, sizeof(pkg->info.name)) ||
-        pkg->info.name[0] == '\0' ||
-        !read_string_field(data, got, "version", pkg->info.version, sizeof(pkg->info.version)) ||
-        pkg->info.version[0] == '\0' ||
-        !read_int_field(data, got, "base_character_id", &base) || base > 0xA0 ||
-        !read_assets(data, got, pkg, package_dir) ||
-        !validate_resource_roles(data, got, package_dir)) {
-        return 0;
+    if (!read_int_field(data, got, "schema", &schema) || schema != 2) {
+        fprintf(stderr, "bt3: characters: %s: invalid schema\\n", folder); return 0;
+    }
+    if (!read_string_field(data, got, "package_type", type, sizeof(type)) || strcmp(type, "fighter") != 0) {
+        fprintf(stderr, "bt3: characters: %s: invalid package_type\\n", folder); return 0;
+    }
+    if (!read_string_field(data, got, "id", pkg->info.package_id, sizeof(pkg->info.package_id)) ||
+        !valid_id(pkg->info.package_id)) {
+        fprintf(stderr, "bt3: characters: %s: invalid id\\n", folder); return 0;
+    }
+    if (!read_string_field(data, got, "name", pkg->info.name, sizeof(pkg->info.name)) ||
+        pkg->info.name[0] == '\0') {
+        fprintf(stderr, "bt3: characters: %s: invalid name\\n", folder); return 0;
+    }
+    if (!read_string_field(data, got, "version", pkg->info.version, sizeof(pkg->info.version)) ||
+        pkg->info.version[0] == '\0') {
+        fprintf(stderr, "bt3: characters: %s: invalid version\\n", folder); return 0;
+    }
+    if (!read_int_field(data, got, "base_character_id", &base) || base > 0xA0) {
+        fprintf(stderr, "bt3: characters: %s: invalid base_character_id\\n", folder); return 0;
+    }
+    if (!read_assets(data, got, pkg, package_dir)) {
+        fprintf(stderr, "bt3: characters: %s: invalid assets list or file\\n", folder); return 0;
+    }
+    if (!validate_resource_roles(data, got, package_dir)) {
+        fprintf(stderr, "bt3: characters: %s: invalid resources map or file capacity\\n", folder); return 0;
     }
     pkg->info.base_character_id = base;
     pkg->info.runtime_id = package_hash(pkg->info.package_id);
