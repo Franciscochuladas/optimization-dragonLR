@@ -1,0 +1,148 @@
+# Runtime design: selectable character packages
+
+Status: source investigation and implementation plan. This document does not claim that custom fighters are playable yet.
+
+Branch reviewed: `bt3-android` (after Claude's commit `ce0de28`).
+
+## Findings from the current runtime
+
+### 1. Character select is a fixed-size data path
+
+- `include/menu/menu_d.h` defines `MChrCell` as an ID plus up to seven form IDs.
+- The visible grid has seven columns. `CharSel.grid` is allocated inline as `[2][MCHR_CELL_MAX]`, where `MCHR_CELL_MAX == 165`.
+- The original menu resource section 42 supplies the master character-cell list. `CharSel_Init` passes it to `ChrGrid_Build` in `src/menu/menu_c_e.c`.
+- Section 45 supplies exactly 165 character-chip texture lists; `CharSel_SetRowChips` indexes it as `chipPack[id + 1]`.
+- The character portrait is requested as file ID `CHARSEL_FACE_FILE + chara`, where `CHARSEL_FACE_FILE == 0x2F9`.
+- The name and form labels come from packed menu text sections 43 and 44.
+- `ChrGrid_Build` is not currently an ordinary C implementation: `src/battle/view_a_e.c` keeps a disabled, incomplete C reconstruction under `#if 0` and uses `INCLUDE_ASM` for the live function. Changing its input contract or replacing it casually risks breaking the original menu logic.
+- `ChrGrid_IsSelectable` currently treats IDs at or above the locked marker as unselectable except for the built-in custom-character marker.
+
+The existing marker IDs are not available for custom fighters: `0xA1` random, `0xA2` locked, `0xA3` saved-custom entry, and `0xA4` empty. They must not be repurposed.
+
+### 2. Battle loading is based on arithmetic file IDs
+
+The game does not ask for character assets by package name. It derives archive file IDs from numeric character, costume and animation IDs.
+
+| Resource | Current formula / location |
+|---|---|
+| Select portrait | `0x2F9 + chara` |
+| Normal costume model | `0x590 + chara * 10 + costume` |
+| Alternate model variant | `0x594 + chara * 10 + costume` |
+| Animation resources | `0x598 + animChara * 10`, `0x599 + unk1C * 10` |
+| Character voice bank | `0xBDA + voiceChara` (or alternate bank base `0xC7B`) |
+| Per-side character data | `8 + chara * 2 + side` |
+| Character parameters | `gBtlChars->paramTbl[chara]` |
+
+Relevant code:
+- `src/battle/btl_obj.c:BtlObj_RequestCharaModel`
+- `src/battle/battle_load.c:BtlLoad_StepChara`
+- `src/battle/battle_load.c:BtlLoad_StepInitial`
+- `src/battle/btl_char_member.c:BtlMember_LoadParams`
+- `include/battle/btl_char_member.h:BtlMemberRoster`
+
+The loader reads model/animation resources into fixed resource slots, loads the voice bank, and loads the per-side character data block. A new numeric ID therefore needs coordinated mappings for all of these files; redirecting only the model is insufficient.
+
+### 3. A new ID would index other runtime tables
+
+`BtlMember_LoadParams` directly reads `gBtlChars->paramTbl[m->chara]`. Other battle code also indexes character-indexed tables for abilities, blast stocks, transformations, aura and action data. The battle setup stores the numeric character ID and the runtime member keeps it as `m->chara`.
+
+A package cannot safely choose an arbitrary ID and rely on the model loader alone. The engine needs a validated runtime identity with explicit mappings to:
+- a compatible base fighter's existing gameplay/action tables, or a newly registered set of tables;
+- the package's model, animation, voice, portrait and per-side data resources;
+- the correct parameter record and supported costume/form range.
+
+For the first playable milestone, using a base fighter's existing action/state implementation is safer than inventing new native combat behavior. Package-specific abilities and mechanics must be declared as supported capabilities, not silently accepted as arbitrary scripts.
+
+### 4. Existing file overrides are not a character package loader
+
+The port's file layer in `port/src/plat_file.c` supports replacement files under the mods root and explicit file aliases. Added stages have a dedicated manifest/alias implementation in `port/src/plat_stages.c`. That stage path demonstrates how a missing archive ID can be served from an external file, but it is stage-specific and does not register character identities, menu cells, names, portraits or battle tables.
+
+The Android Launcher currently imports Lua, texture, model, voice, stage and music files. The character package category is not yet wired as a distinct runtime feature. Merely copying a folder into `gamedata/mods` does not register it with the game.
+
+Lua mods (`port/src/gs/mods.c`) are deliberately read-only with respect to game state. They can inspect fight state and draw HUD/camera overlays, but they cannot add combat moves or change fighter state. They are not a substitute for a native character runtime API.
+
+## Required architecture
+
+### A. Package contract
+
+Keep a package as one root directory selected in the Launcher, not as a collection of unrelated file selections. A package should contain one manifest and all resources belonging to that fighter. The manifest should have a schema version and stable package ID, display name, package version, declared base fighter, costumes/forms, and explicit resource entries.
+
+The package's abilities and mechanics belong inside that same character package. They should be represented as validated data definitions referencing supported engine capabilities. Do not allow arbitrary native code or unrestricted Lua to run as a character mechanic.
+
+Proposed layout (names are a design, not a currently supported runtime format):
+
+```text
+character-package/
+  character.json
+  assets/
+    portraits/
+    models/
+    textures/
+    animations/
+    voices/
+    effects/
+  gameplay/
+    parameters.json
+    abilities.json
+    techniques.json
+    mechanics.json
+    transformations.json
+```
+
+The validator must reject path traversal, absolute paths, duplicate entries, missing files, unsupported schema versions, invalid base IDs, unsupported capabilities, and resources exceeding limits established from the actual engine buffers. It must not report a package as playable merely because its files are present.
+
+### B. Runtime registry and identity mapping
+
+Add a native character registry initialized before character-select setup. It should:
+1. scan enabled package roots deterministically;
+2. validate manifests and every referenced file;
+3. assign stable runtime IDs from a reserved custom-ID range that does not overlap stock IDs or menu markers;
+4. map each custom ID to a base gameplay ID plus package resource descriptors;
+5. reject duplicate package IDs, duplicate runtime IDs, missing resources and incompatible packages;
+6. publish an immutable registry snapshot for menu and battle code.
+
+Do not store package IDs as pointers into temporary JSON buffers. Keep owned, bounded strings and validated file paths.
+
+### C. Character-select integration
+
+Do not increase `MCHR_CELL_MAX` or append cells until the complete menu resource path is accounted for. The menu grid, chip textures, names, form names, portraits, row-chip selection, cursor movement, save/restore and battle hand-off all need to agree.
+
+The existing `ChrGrid_Build` is assembly-backed, so the safer integration point to investigate is after the stock grid is built: construct a bounded extended grid in a separate port-owned buffer, preserve all stock cells and markers, then update all consumers that currently assume the original 165-entry chip pack. Custom cells need their own chip/name/portrait providers; they must not index stock packed resources with an out-of-range custom ID.
+
+The selection hand-off must preserve the custom runtime ID in battle setup while the base gameplay ID is resolved only where the engine needs stock action/parameter tables.
+
+### D. Battle resource resolution
+
+Introduce one resolver used by all character resource requests. It should resolve the runtime ID and resource role (portrait, model, animation A/B, voice bank, side data, effects) to a validated package file. Keep stock arithmetic formulas unchanged for stock IDs.
+
+The resolver must cover both initial loading and later character changes. In particular, update/route both `BtlObj_RequestCharaModel` and `BtlLoad_StepChara`; otherwise the first load may work while transformations, team switches or character changes load stock files.
+
+Every read must verify file existence and size before handing a buffer to existing relocation/resource code. Failure must abort the custom fighter load and restore a valid stock/base fighter rather than leaving partially initialized battle state.
+
+### E. Gameplay capability boundary
+
+A custom character can initially inherit a base fighter's native action/state tables. Package data can safely override only fields for which the engine has a known validated runtime interface (for example supported parameters or ability bits).
+
+New techniques, animation event logic, hit/collision behavior, transformations and bespoke mechanics require native engine hooks and deterministic update semantics. They cannot be implemented by adding JSON entries alone. Each capability should be versioned and explicitly allow-listed. Until online/replay synchronization is implemented, custom fighters should be disabled in network/replay modes or require identical package IDs and versions on all peers.
+
+## Implementation sequence
+
+1. **Character registry and package validator:** define the manifest schema, safe file scanning, deterministic ordering, limits, and runtime/base ID mapping. No gameplay claim yet.
+2. **One base-backed custom character in local versus:** add one menu cell with package-owned icon/name/portrait; route its model, animation, voice and side data; inherit base gameplay tables. Verify select -> battle -> character switch -> return to menu.
+3. **Package gameplay data:** add validated parameter and supported ability overrides with explicit bounds and tests.
+4. **Native mechanics extension points:** implement only concrete engine hooks required by a real package example; keep deterministic behavior and rollback safety.
+5. **Persistence and compatibility:** save data, replay, online package matching, launcher activation/deactivation and uninstall cleanup.
+6. **Android integration and performance:** import a package by selecting its root folder, keep the package folder intact, scan once at startup, cache validated metadata, and avoid per-frame filesystem/JSON work.
+
+## Acceptance criteria for the first playable milestone
+
+- A folder selected in the Launcher remains one package with its nested structure intact.
+- The package appears as one additional selectable character, without replacing or hiding any stock fighter.
+- Its own icon, name and portrait are shown.
+- The correct package model and animations load in a local battle.
+- Voice and per-side character data resolve from the same package.
+- Character changes/team switches do not fall back to the wrong stock files.
+- Invalid/missing/oversized files fail safely and leave the stock roster usable.
+- Stock character selection and battles remain unchanged when no character packages are installed.
+
+Until all of these pass on a real Android build and in-game test, the feature must be labelled experimental/incomplete.
