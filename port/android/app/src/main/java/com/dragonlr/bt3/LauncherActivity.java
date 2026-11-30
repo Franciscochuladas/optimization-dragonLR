@@ -640,7 +640,7 @@ public class LauncherActivity extends Activity {
             OutputStreamWriter writer = new OutputStreamWriter(output, "UTF-8");
             for (String line : lines) {
                 writer.write(line);
-                writer.write("\\n");
+                writer.write("\n");
             }
             writer.flush();
             atomic.finishWrite(output);
@@ -670,7 +670,7 @@ public class LauncherActivity extends Activity {
                 OutputStreamWriter writer = new OutputStreamWriter(output, "UTF-8");
                 for (String line : lines) {
                     writer.write(line);
-                    writer.write("\\n");
+                    writer.write("\n");
                 }
                 writer.flush();
                 atomic.finishWrite(output);
@@ -731,6 +731,9 @@ public class LauncherActivity extends Activity {
                                 : section == 5 ? stagesDirectory() : songsDirectory();
                         File disabledRoot = disabledModsDirectory(section);
                         String allowed = target.getCanonicalPath();
+                        if (allowedRoot == null || disabledRoot == null) {
+                            throw new java.io.IOException("No se puede acceder a la carpeta de mods.");
+                        }
                         String activePrefix = allowedRoot.getCanonicalPath() + File.separator;
                         String disabledPrefix = disabledRoot.getCanonicalPath() + File.separator;
                         if (!allowed.startsWith(activePrefix) && !allowed.startsWith(disabledPrefix)) {
