@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -30,6 +31,11 @@
 namespace {
 
 std::atomic<bool> sGameRunning(false);
+
+bool is_directory(const std::string &path) {
+    struct stat info;
+    return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+}
 
 // ------------------------------------------------------------------------------------------------ the first start
 std::mutex sPickLock;
@@ -339,8 +345,24 @@ int main(int, char **) {
     fprintf(stderr, "bt3: game data in %s\n", dataRoot.c_str());
     setenv("BT3_DATA", dataRoot.c_str(), 1);
     setenv("BT3_GS", "gpu", 1);
-    // Keep mods in the shared library-level folder, not inside an individual ISO installation.
-    setenv("BT3_MODS", (root + "gamedata/mods").c_str(), 1);
+    // Keep every user-added resource in the same shared folders shown by the Launcher.
+    // Lua scripts and disc-file replacements both use the shared gamedata/mods directory.
+    const std::string modsDir = root + "gamedata/mods";
+    setenv("BT3_MODS", modsDir.c_str(), 1);
+
+    // Songs are always read from the shared library-level songs folder.
+    const std::string songsDir = root + "songs";
+    setenv("BT3_SONGS", songsDir.c_str(), 1);
+
+    // Keep compatibility with the older shared gamedata/stages location, but prefer stages/.
+    const std::string stagesDir = root + "stages";
+    const std::string legacyStagesDir = root + "gamedata/stages";
+    const std::string selectedStagesDir =
+            !is_directory(stagesDir) && is_directory(legacyStagesDir) ? legacyStagesDir : stagesDir;
+    setenv("BT3_STAGES", selectedStagesDir.c_str(), 1);
+    fprintf(stderr, "bt3: shared mods in %s\\n", modsDir.c_str());
+    fprintf(stderr, "bt3: shared songs in %s\\n", songsDir.c_str());
+    fprintf(stderr, "bt3: shared stages in %s\\n", selectedStagesDir.c_str());
 
     std::string why;
     void *game = load_game(why);
