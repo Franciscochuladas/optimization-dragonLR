@@ -364,10 +364,11 @@ public class LauncherActivity extends Activity {
 
 
     private void addModImportActions(LinearLayout content, int section) {
-        addImportAction(content, "AÑADIR ARCHIVOS", () -> openModFilePicker(section));
+        // Todas las categorías importan paquetes mediante una única carpeta raíz.
+        // Así se conserva la estructura interna y los recursos auxiliares del mod.
         addImportAction(content, "AÑADIR CARPETA COMPLETA", () -> openModFolderPicker(section));
-        if (section == 1) addSettingNote(content, "Para instalar un Mod Lua, selecciona la carpeta que contiene mod.lua. Importar solo el archivo .lua no instala el mod completo.");
-        else if (section >= 2 && section <= 4) addSettingNote(content, "Para conservar las rutas originales del mod, es preferible importar la carpeta completa.");
+        if (section == 1) addSettingNote(content, "Selecciona la carpeta raíz del Mod Lua. Debe contener mod.lua y puede incluir sus propios recursos y subcarpetas.");
+        else addSettingNote(content, "Selecciona la carpeta raíz del mod para conservar juntos sus archivos, subcarpetas y rutas internas.");
     }
 
     private void addImportAction(LinearLayout content, String label, Runnable action) {
@@ -541,7 +542,9 @@ public class LauncherActivity extends Activity {
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     if (!child.exists() && !child.mkdirs()) throw new java.io.IOException("No se pudo crear " + name);
                     copySafDirectory(treeUri, childId, child, section, depth + 1, imported);
-                } else if (isAllowedModFile(name, section)) {
+                } else {
+                    // No filtrar por extensión: los paquetes pueden incluir manifiestos,
+                    // datos auxiliares y recursos que la categoría no reconoce por sí sola.
                     if (child.exists()) child = uniqueDestination(destination, name);
                     Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
                     try (InputStream input = getContentResolver().openInputStream(fileUri);
