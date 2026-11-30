@@ -6,27 +6,19 @@
 #include "plat_characters.h"
 
 /*
- * Isolated raw-resource staging for custom fighter packages.
- *
- * These functions do not hook, replace, or call the game's native file,
- * portrait, BtlRes, animation, or sound-bank loaders. They only read a
- * validated package resource into an owned, sector-padded host buffer.
- * A future custom-fighter runtime may pass that buffer to format-specific
- * decoders after their contracts have been verified.
+ * Isolated custom-character resource staging. Stock File_Request, BtlRes,
+ * animation, and sound-bank paths are intentionally left untouched.
  */
 typedef struct PortCharacterResourceData {
     uint32_t runtime_id;
     PortCharacterResource role;
     void *bytes;
-    size_t size;          /* exact file size */
-    size_t transfer_size; /* 2048-byte sector-rounded allocation */
+    size_t size;
+    size_t transfer_size;
 } PortCharacterResourceData;
 
-/* Generic bounded loader. Returns 1 only when the entire file was read. */
 int PortCharacterLoader_Load(uint32_t runtime_id, PortCharacterResource role,
                              PortCharacterResourceData *out);
-
-/* Typed entry points for the four requested custom resource loaders. */
 int PortCharacterLoader_LoadPortrait(uint32_t runtime_id, PortCharacterResourceData *out);
 int PortCharacterLoader_LoadModel(uint32_t runtime_id, PortCharacterResourceData *out);
 int PortCharacterLoader_LoadAnimationA(uint32_t runtime_id, PortCharacterResourceData *out);
@@ -34,7 +26,9 @@ int PortCharacterLoader_LoadAnimationB(uint32_t runtime_id, PortCharacterResourc
 int PortCharacterLoader_LoadVoice(uint32_t runtime_id, PortCharacterResourceData *out);
 int PortCharacterLoader_LoadSideData(uint32_t runtime_id, PortCharacterResourceData *out);
 
-/* Releases only buffers owned by a successful Load call; safe on a zeroed result. */
+/* Loads and decodes a package portrait into the caller's 0x20800-byte SpriteRes buffer. */
+int PortCharacterLoader_DecodePortrait(uint32_t runtime_id, void *decoded,
+                                       size_t decoded_capacity, size_t *decoded_size);
 void PortCharacterLoader_Release(PortCharacterResourceData *resource);
 
 #endif
