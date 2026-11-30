@@ -2783,8 +2783,10 @@ int GsGpu_Init(void) {
     /* BT3_GPU_API=vulkan|gl|auto picks the back end. Both are complete renderers of the same list, so a
        picture from either should be the same (see the frame-by-frame compare in the port's docs). */
     if (api == NULL || strcmp(api, "auto") == 0) {
-        /* the settings window's choice (Renderer; Vulkan unless OpenGL was picked there) */
-        sb = Port_Setting("gpu_api", 0) == 1 ? &sGlBackend : &sVulkanBackend;
+        /* Automatic (the default) prefers Vulkan, then falls back to OpenGL if this device cannot start it.
+           Explicit settings still choose their requested renderer first and retain the same fallback. */
+        int choice = Port_Setting("gpu_api", 2);
+        sb = choice == 1 ? &sGlBackend : &sVulkanBackend;
         api = NULL;
     } else if (strcmp(api, "vk") == 0 || strcmp(api, "vulkan") == 0) {
         sb = &sVulkanBackend;
