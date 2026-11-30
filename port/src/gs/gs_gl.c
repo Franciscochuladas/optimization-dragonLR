@@ -553,6 +553,9 @@ static int pipe_get(uint32_t key) {
 
 static GLuint sCurProgram;
 static int sCurPipe = -1;
+/* -1 means an external pass may have changed the corresponding GL state. */
+static int sCurBlendKey = -1;
+static int sCurMaskKey = -1;
 static GLuint sCurTex0, sCurTex1, sCurTex2;
 static int sCurSamp0, sCurSamp1;
 static int haveScissor = 0;
@@ -611,8 +614,14 @@ static void set_pipe(int pipe) {
         GLuint prog = p->fx ? sDclutProg : p->wb ? sMainProg[8] : sMainProg[p->vu + (p->nz ? 4 : 0)];
         if (sCurProgram != prog) { sCurProgram = prog; glUseProgram(prog); }
     }
-    apply_blend(p->bkey);
-    apply_masks(p->wmask);
+    if (sCurBlendKey != (int)p->bkey) {
+        apply_blend(p->bkey);
+        sCurBlendKey = (int)p->bkey;
+    }
+    if (sCurMaskKey != (int)p->wmask) {
+        apply_masks(p->wmask);
+        sCurMaskKey = (int)p->wmask;
+    }
     if (p->fx) {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_STENCIL_TEST);
@@ -651,6 +660,8 @@ static void set_native(int effect) {
     } else {
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
     }
+    sCurBlendKey = -1;
+    sCurMaskKey = -1;
     if (sCurProgram != (effect == 2 ? sKeyProg : sOutlineProg)) {
         sCurProgram = effect == 2 ? sKeyProg : sOutlineProg;
         glUseProgram(sCurProgram);
@@ -702,6 +713,7 @@ static void bind_target(int i, int clear) {
         if (sHasIndexed) { glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); }
         else { glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); }
         glDepthMask(GL_TRUE);
+        sCurMaskKey = -1;
         sCurPipe = -1;
         glClearBufferfv(GL_COLOR, 0, col);
         glClearBufferfv(GL_COLOR, 1, aux);
@@ -1118,6 +1130,8 @@ static void frame_end(void) {
             glDisable(GL_DEPTH_TEST);
             glDisable(GL_BLEND);
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            sCurBlendKey = -1;
+            sCurMaskKey = -1;
             glUseProgram(sPresentProg);
             glBindVertexArray(sVaoGs); /* core profile needs a bound VAO to draw (the present uses no attributes) */
             glActiveTexture(GL_TEXTURE0);
@@ -1152,6 +1166,9 @@ static void frame_end(void) {
         free(wp);
     }
     Ui_DrawGL(); /* the overlay, over the presented picture */
+    /* The UI renderer owns its GL state and may change blend/mask settings. */
+    sCurBlendKey = -1;
+    sCurMaskKey = -1;
     SDL_GL_SwapWindow(sWindow);
     if (getenv("BT3_GS_VERBOSE") != NULL) {
         GLenum e = glGetError();
