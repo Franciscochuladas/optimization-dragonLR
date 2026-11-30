@@ -164,7 +164,7 @@ Current manifest contract for this registry stage:
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "package_type": "fighter",
   "id": "example-fighter",
   "name": "Example Fighter",
@@ -195,6 +195,10 @@ The asset paths above are illustrative: the registry verifies their existence an
 
 
 ## Typed character resource contract
+
+Schema note: typed fighter resource roles are introduced in manifest schema 2. Older schema 1
+metadata-only packages must be updated with the six `resources` mappings before this runtime
+registry will accept them as fighter packages.
 
 Fighter manifests now require a `resources` object with six explicit roles:
 `portrait`, `model`, `animation_a`, `animation_b`, `voice`, and `side_data`.
