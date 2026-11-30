@@ -206,6 +206,23 @@ Each role must point to a safe package-relative file that is also present in `as
 Both the authoring validator and native registry reject missing role mappings, undeclared
 resource paths, and files that fail the existing path/type/size checks.
 
+The role-size checks now use the destination capacities found in the live loaders. Since
+`File_Request` transfers complete 2048-byte sectors, validation rounds each file up to
+the next sector before comparing it with the destination buffer:
+
+| Role | Destination capacity |
+|---|---:|
+| `portrait` | `0x16800` bytes |
+| `model` | `0xCE000` bytes |
+| `animation_a` | `0x160800` bytes |
+| `animation_b` | `0xCE800` bytes |
+| `voice` | `0x90800` bytes |
+| `side_data` | `0x1000` bytes |
+
+An oversized resource is rejected by both validators before it can be considered eligible for
+loader integration. These are buffer-safety limits, not proof that a file uses the correct
+PS2 resource format.
+
 The native API `PortCharacters_ResolveResource(runtime_id, role, out, capacity)` resolves
 a typed role and revalidates its manifest entry and file before returning a bounded path.
 `PortCharacters_ResolveAsset` remains available for other explicitly declared files.
