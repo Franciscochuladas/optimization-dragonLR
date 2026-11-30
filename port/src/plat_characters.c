@@ -471,7 +471,7 @@ int PortCharacters_ResolveResource(uint32_t runtime_id, PortCharacterResource ro
                                    char *out, unsigned capacity) {
     const PortCharacterInfo *info = PortCharacters_Find(runtime_id);
     char manifest[1024], data[PORT_CHAR_MANIFEST_MAX + 1], relative[PORT_CHAR_PATH_MAX];
-    struct stat st;
+    struct stat st, package_st;
     FILE *fp;
     size_t got;
     const char *rb, *re, *b, *e;
@@ -479,7 +479,8 @@ int PortCharacters_ResolveResource(uint32_t runtime_id, PortCharacterResource ro
     long ignored_size;
 
     if (info == NULL || role < 0 || role >= PORT_CHAR_RESOURCE_COUNT ||
-        out == NULL || capacity == 0) return 0;
+        out == NULL || capacity == 0 || lstat(info->directory, &package_st) != 0 ||
+        !S_ISDIR(package_st.st_mode) || S_ISLNK(package_st.st_mode)) return 0;
     if (snprintf(manifest, sizeof(manifest), "%s/%s", info->directory,
                  PORT_CHAR_MANIFEST) >= (int)sizeof(manifest)) return 0;
     if (lstat(manifest, &st) != 0 || !S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ||
@@ -509,7 +510,7 @@ int PortCharacters_ResolveResource(uint32_t runtime_id, PortCharacterResource ro
 int PortCharacters_ResolveAsset(uint32_t runtime_id, const char *relative, char *out, unsigned capacity) {
     const PortCharacterInfo *info = PortCharacters_Find(runtime_id);
     char manifest[1024], data[PORT_CHAR_MANIFEST_MAX + 1];
-    struct stat st;
+    struct stat st, package_st;
     FILE *fp;
     size_t got;
     const char *b, *e;
@@ -518,7 +519,8 @@ int PortCharacters_ResolveAsset(uint32_t runtime_id, const char *relative, char 
     long ignored_size;
 
     if (info == NULL || relative == NULL || out == NULL || capacity == 0 ||
-        !safe_relative_path(relative)) return 0;
+        !safe_relative_path(relative) || lstat(info->directory, &package_st) != 0 ||
+        !S_ISDIR(package_st.st_mode) || S_ISLNK(package_st.st_mode)) return 0;
     if (snprintf(manifest, sizeof(manifest), "%s/%s", info->directory,
                  PORT_CHAR_MANIFEST) >= (int)sizeof(manifest)) return 0;
     if (lstat(manifest, &st) != 0 || !S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ||
