@@ -392,7 +392,7 @@ static int load_package(const char *dir, const char *folder, CharPackage *pkg) {
     fclose(fp);
     if (got != (size_t)st.st_size) return 0;
     data[got] = '\0';
-    if (!read_int_field(data, got, "schema", &schema) || schema != 1 ||
+    if (!read_int_field(data, got, "schema", &schema) || schema != 2 ||
         !read_string_field(data, got, "package_type", type, sizeof(type)) || strcmp(type, "fighter") != 0 ||
         !read_string_field(data, got, "id", pkg->info.package_id, sizeof(pkg->info.package_id)) ||
         !valid_id(pkg->info.package_id) ||
