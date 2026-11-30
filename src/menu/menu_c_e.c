@@ -875,11 +875,11 @@ static void CharSel_PortDrawModOverlay(void) {
                 }
                 if (sPortModCount == 0) Font_PrintAsciiAt(x, y + 34, "NO INSTALLED FIGHTERS");
                 Font_PrintAsciiAt(x, y + 174, "UP/DOWN: BROWSE");
-                Font_PrintAsciiAt(x, y + 194, "A: SELECT  B: BACK");
+                Font_PrintAsciiAt(x, y + 194, "CONFIRM: SELECT  CANCEL: BACK");
             } else {
                 Font_PrintAsciiAt(x, y + 34, "NATIVE SAVE LIST");
                 Font_PrintAsciiAt(x, y + 174, "A: OPEN SAVED LIST");
-                Font_PrintAsciiAt(x, y + 194, "B: BACK");
+                Font_PrintAsciiAt(x, y + 194, "CONFIRM: OPEN  CANCEL: BACK");
             }
             Font_PrintAsciiAt(x, y + 214, "LEFT/RIGHT: SWITCH LIST");
         } else {
