@@ -343,7 +343,7 @@ public class LauncherActivity extends Activity {
             addSettingNote(content, "Ruta: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 3) {
-            addSettingNote(content, "Formato aceptado: archivo completo de modelo PS2 de BT3 en contenedor #AMB (little-endian). No se aceptan OBJ/FBX ni bloques internos #AMO0/#AMG/#AMT sueltos.");
+            addSettingNote(content, "Formato aceptado: PAK nativo de BT3 para PS2 (tabla de offsets little-endian). No se aceptan OBJ/FBX ni bloques internos sueltos.");
             addSettingNote(content, "Ruta compartida: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 4) {
@@ -375,7 +375,7 @@ public class LauncherActivity extends Activity {
         // Los modelos se instalan como reemplazos de un recurso AFS concreto.
         if (section == 3) {
             addImportAction(content, "AÑADIR MODELO", () -> openModFilePicker(section));
-            addSettingNote(content, "Selecciona un único archivo #AMB original de PS2. Después indica el ID del personaje y el traje que sustituirá.");
+            addSettingNote(content, "Selecciona un único PAK de modelo de BT3 para PS2. Después indica el ID del personaje y el traje que sustituirá.");
             addSettingNote(content, "El reemplazo se instala en la ruta AFS exacta y puede activarse, desactivarse o eliminarse desde esta lista.");
         } else if (section == 7) {
             addImportAction(content, "AÑADIR PAQUETE (.PAK)", () -> openModFilePicker(section));
