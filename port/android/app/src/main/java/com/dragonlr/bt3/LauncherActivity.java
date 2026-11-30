@@ -2073,6 +2073,72 @@ public class LauncherActivity extends Activity {
         });
     }
 
+    private TextView gamepadOption(int direction) {
+        if (currentMenuColumn == null) return null;
+        int count = currentMenuColumn.getChildCount();
+        int current = -1;
+        for (int i = 0; i < count; i++) {
+            View child = currentMenuColumn.getChildAt(i);
+            if (child == highlightedOption) { current = i; break; }
+        }
+        int start = current < 0 ? (direction > 0 ? -1 : count) : current;
+        for (int step = 1; step <= count; step++) {
+            int index = start + direction * step;
+            if (index < 0 || index >= count) break;
+            View child = currentMenuColumn.getChildAt(index);
+            if (child instanceof TextView && child.isEnabled() && child.isClickable()) {
+                return (TextView) child;
+            }
+        }
+        return null;
+    }
+
+    private boolean handleGamepadKey(int keyCode) {
+        if (transitioning || isoExtracting) return true;
+        switch (keyCode) {
+            case android.view.KeyEvent.KEYCODE_DPAD_UP:
+                TextView up = gamepadOption(-1);
+                if (up != null) highlightOption(up);
+                return true;
+            case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+                TextView down = gamepadOption(1);
+                if (down != null) highlightOption(down);
+                return true;
+            case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
+            case android.view.KeyEvent.KEYCODE_ENTER:
+            case android.view.KeyEvent.KEYCODE_BUTTON_A:
+                if (highlightedOption == null) {
+                    TextView first = gamepadOption(1);
+                    if (first != null) highlightOption(first);
+                } else {
+                    TextView selected = highlightedOption;
+                    clearHighlight();
+                    onOptionSelected(selected);
+                }
+                return true;
+            case android.view.KeyEvent.KEYCODE_BUTTON_B:
+            case android.view.KeyEvent.KEYCODE_BACK:
+            case android.view.KeyEvent.KEYCODE_ESCAPE:
+                navigateBack();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        int source = event.getSource();
+        boolean controller = (source & android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD
+                || (source & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK
+                || (source & android.view.InputDevice.SOURCE_DPAD) == android.view.InputDevice.SOURCE_DPAD;
+        if (controller && event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                && event.getRepeatCount() == 0 && handleGamepadKey(event.getKeyCode())) {
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     private void onOptionSelected(TextView option) {
         DiagnosticsManager.record("Opción seleccionada: " + option.getText());
         if (menuScreen == 0
