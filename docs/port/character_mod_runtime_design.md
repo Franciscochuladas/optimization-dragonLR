@@ -173,9 +173,19 @@ Current manifest contract for this registry stage:
   "assets": [
     "assets/portrait.bin",
     "assets/model.bin",
-    "assets/animation.bin",
-    "assets/voice.bin"
-  ]
+    "assets/animation-a.bin",
+    "assets/animation-b.bin",
+    "assets/voice.bin",
+    "assets/side-data.bin"
+  ],
+  "resources": {
+    "portrait": "assets/portrait.bin",
+    "model": "assets/model.bin",
+    "animation_a": "assets/animation-a.bin",
+    "animation_b": "assets/animation-b.bin",
+    "voice": "assets/voice.bin",
+    "side_data": "assets/side-data.bin"
+  }
 }
 ```
 
@@ -184,16 +194,23 @@ The asset paths above are illustrative: the registry verifies their existence an
 **Not implemented yet:** custom character-select cells, battle resource redirection, custom portraits/name rendering, gameplay parameter overrides, new techniques or mechanics, persistence, and online/replay compatibility. A registered metadata entry is not yet a playable character.
 
 
-## Package asset resolver foundation
+## Typed character resource contract
 
-The registry now exposes `PortCharacters_ResolveAsset(runtime_id, relative, out, capacity)`.
-It resolves a file only when its relative path appears in that package's `assets` array, then
-rechecks the path and file type before returning the package-local full path. The caller must
-provide a bounded output buffer. This keeps package lookup separate from the stock game's
-numeric archive IDs and prevents callers from resolving undeclared files.
+Fighter manifests now require a `resources` object with six explicit roles:
+`portrait`, `model`, `animation_a`, `animation_b`, `voice`, and `side_data`.
+Each role must point to a safe package-relative file that is also present in `assets`.
+Both the authoring validator and native registry reject missing role mappings, undeclared
+resource paths, and files that fail the existing path/type/size checks.
 
-This API is the safe boundary for the next loader integration, but it is not yet used by
-`BtlObj_RequestCharaModel`, `BtlLoad_StepChara`, the portrait loader, or the voice loader.
-It does not interpret PS2 resource formats, resize engine buffers, or make a fighter playable.
-The next integration step still requires identifying the exact binary resource contracts and
-mapping each resource role to the game's request sites.
+The native API `PortCharacters_ResolveResource(runtime_id, role, out, capacity)` resolves
+a typed role and revalidates its manifest entry and file before returning a bounded path.
+`PortCharacters_ResolveAsset` remains available for other explicitly declared files.
+
+**Important boundary:** this commit formalizes and validates the resource contract; it does
+not yet route the engine's numeric file requests through those package paths. The current
+portrait loader still requests `0x2F9 + chara`; battle model and animation requests still
+use the stock arithmetic IDs; voice and side-data requests still use their stock IDs.
+No PS2 resource format is converted, no engine buffer is resized, and no custom fighter is
+selectable or playable yet. The next integration requires carrying a custom runtime identity
+from a new menu cell into each battle side, then making the four loaders consume the typed
+resource resolver without changing stock-ID behavior.
