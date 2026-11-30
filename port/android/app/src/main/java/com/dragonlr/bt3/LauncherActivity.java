@@ -252,11 +252,9 @@ public class LauncherActivity extends Activity {
         addMenuOption(currentMenuColumn, "Mods", true);
         addMenuOption(currentMenuColumn, "Mods Lua", true);
         addMenuOption(currentMenuColumn, "Texturas", true);
-        addMenuOption(currentMenuColumn, "Modelos", true);
         addMenuOption(currentMenuColumn, "Voces", true);
         addMenuOption(currentMenuColumn, "Escenarios", true);
         addMenuOption(currentMenuColumn, "Musicas", true);
-        addMenuOption(currentMenuColumn, "Personajes", true);
         TextView note = createPanelText("MODS\\n\\nLa sección Mods queda reservada para el futuro sistema de compatibilidad. Las funciones nativas están disponibles por separado.",
                 15, Color.LTGRAY);
         note.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
@@ -2107,11 +2105,9 @@ public class LauncherActivity extends Activity {
                 activePanel = 0;
             } else if ("Mods Lua".contentEquals(option.getText())) showModsPanel(1);
             else if ("Texturas".contentEquals(option.getText())) showModsPanel(2);
-            else if ("Modelos".contentEquals(option.getText())) showModsPanel(3);
             else if ("Voces".contentEquals(option.getText())) showModsPanel(4);
             else if ("Escenarios".contentEquals(option.getText())) showModsPanel(5);
             else if ("Musicas".contentEquals(option.getText())) showModsPanel(6);
-            else if ("Personajes".contentEquals(option.getText())) showModsPanel(7);
         } else if (menuScreen == 4) {
             if ("Pantalla".contentEquals(option.getText())) showSettingsPanel(1);
             else if ("Efectos".contentEquals(option.getText())) showSettingsPanel(2);
