@@ -416,6 +416,57 @@ static void scan_packages(void) {
     if (n > PORT_CHARACTER_MAX) fprintf(stderr, "bt3: characters: package scan limit reached\n");
 }
 
+/* Resolve only files explicitly listed in a package's validated assets array.
+   This is a package-level resolver, not yet connected to stock character file IDs. */
+int PortCharacters_ResolveAsset(uint32_t runtime_id, const char *relative, char *out, unsigned capacity) {
+    const PortCharacterInfo *info = PortCharacters_Find(runtime_id);
+    char manifest[1024], data[PORT_CHAR_MANIFEST_MAX + 1];
+    struct stat st;
+    FILE *fp;
+    size_t got;
+    const char *b, *e;
+    Json j;
+    int found = 0;
+    long ignored_size;
+
+    if (info == NULL || relative == NULL || out == NULL || capacity == 0 ||
+        !safe_relative_path(relative)) return 0;
+    if (snprintf(manifest, sizeof(manifest), "%s/%s", info->directory,
+                 PORT_CHAR_MANIFEST) >= (int)sizeof(manifest)) return 0;
+    if (lstat(manifest, &st) != 0 || !S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ||
+        st.st_size <= 0 || st.st_size > PORT_CHAR_MANIFEST_MAX) return 0;
+    fp = fopen(manifest, "rb");
+    if (fp == NULL) return 0;
+    got = fread(data, 1, (size_t)st.st_size, fp);
+    fclose(fp);
+    if (got != (size_t)st.st_size) return 0;
+    data[got] = '\\0';
+
+    if (!field_span(data, got, "assets", &b, &e)) return 0;
+    j.p = b; j.end = e; j.depth = 0;
+    ws(&j);
+    if (j.p >= j.end || *j.p++ != '[') return 0;
+    ws(&j);
+    while (j.p < j.end && *j.p != ']') {
+        char asset[PORT_CHAR_PATH_MAX];
+        if (!string_value(&j, asset, sizeof(asset))) return 0;
+        if (strcmp(asset, relative) == 0) {
+            found = 1;
+            break;
+        }
+        ws(&j);
+        if (j.p < j.end && *j.p == ',') {
+            j.p++; ws(&j);
+        } else break;
+    }
+    if (!found || !validate_asset(info->directory, relative, &ignored_size)) return 0;
+    if (snprintf(out, capacity, "%s/%s", info->directory, relative) >= (int)capacity) {
+        out[0] = '\\0';
+        return 0;
+    }
+    return 1;
+}
+
 void PortCharacters_Init(void) {
     if (sDone) return;
     sDone = 1;
