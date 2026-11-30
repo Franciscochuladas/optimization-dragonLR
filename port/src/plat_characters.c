@@ -43,6 +43,11 @@ static int resource_fits_buffer(PortCharacterResource role, long file_size) {
     return transfer_size <= sResourceBufferCapacity[role];
 }
 
+unsigned PortCharacters_ResourceCapacity(PortCharacterResource role) {
+    if (role < 0 || role >= PORT_CHAR_RESOURCE_COUNT) return 0;
+    return (unsigned)sResourceBufferCapacity[role];
+}
+
 typedef struct Json {
     const char *p;
     const char *end;
