@@ -1,7 +1,7 @@
 /* Standalone tests for the isolated custom-character resource staging loader.
    cc -std=gnu99 -Wall -Wextra -fsanitize=address,undefined -Iport/include \
       port/tests/characters/test_character_loader.c port/src/plat_character_loader.c \
-      -o character_loader_test && ./character_loader_test */
+      port/src/plat_character_decode.c -o character_loader_test && ./character_loader_test */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
