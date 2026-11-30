@@ -52,6 +52,10 @@ jobs:
             port/src/plat_character_loader.c port/src/plat_character_decode.c \
             port/src/plat_character_runtime.c -o /tmp/character_runtime_test
           /tmp/character_runtime_test
+          cc -std=gnu99 -Wall -Wextra -fsanitize=address,undefined -Iport/include \
+            port/tests/characters/test_pak_inspector.c port/src/plat_pak_inspector.c \
+            -o /tmp/pak_inspector_test
+          /tmp/pak_inspector_test
 
       - uses: actions/setup-java@v4
         with:
