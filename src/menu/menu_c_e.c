@@ -23,6 +23,8 @@ static s32 sPortModCount;
 static s32 sPortModIndex[CHARSEL_SIDES];
 static s32 sPortModTab[CHARSEL_SIDES]; /* 0 = installed mods, 1 = native saved characters */
 static s32 sPortModBattleBlocked;
+static MTexRes *sPortModPortrait[CHARSEL_SIDES];
+static u32 sPortModPortraitId[CHARSEL_SIDES];
 /* The port's stage-name overlay (port/src/gs/ui.cpp / gs_draw.c): the names of added stages are drawn by the
    port, over the picture, from its own stylized art. The menu only fills the name's rectangle and which image. */
 extern volatile int gUiNameX, gUiNameY, gUiNameW, gUiNameH;
@@ -717,6 +719,8 @@ void CharSel_Init(s32 section) {
     sPortModCount = PortCharacters_Count();
     sPortModBattleBlocked = 0;
     for (i = 0; i < CHARSEL_SIDES; i++) {
+        sPortModPortrait[i] = NULL;
+        sPortModPortraitId[i] = 0;
         sPortModIndex[i] = 0;
         sPortModTab[i] = sPortModCount > 0 ? 0 : 1;
         PortCharacterRuntime_Clear(i);
@@ -806,6 +810,15 @@ void CharSel_Term(void) {
         Heap_Free(gCharSel->stageFile);
         gCharSel->stageFile = NULL;
     }
+#ifdef PORT
+    for (i = 0; i < CHARSEL_SIDES; i++) {
+        if (sPortModPortrait[i] != NULL) {
+            Heap_Free(sPortModPortrait[i]);
+            sPortModPortrait[i] = NULL;
+            sPortModPortraitId[i] = 0;
+        }
+    }
+#endif
     if (gCharSel->faceRes[1] != NULL) {
         Heap_Free(gCharSel->faceRes[1]);
         gCharSel->faceRes[1] = NULL;
@@ -835,6 +848,51 @@ void CharSel_Term(void) {
 #ifdef PORT
 #define CHARSEL_ST_PORT_MODS 10
 
+static int CharSel_PortLoadModPortrait(s32 side) {
+    const PortCharacterInfo *info;
+    MTexRes *res;
+    size_t decoded_size = 0;
+    u32 texture_slot;
+
+    if (side < 0 || side >= CHARSEL_SIDES || sPortModTab[side] != 0 ||
+        sPortModIndex[side] < 0 || sPortModIndex[side] >= sPortModCount) {
+        return 0;
+    }
+    info = PortCharacters_Get(sPortModIndex[side]);
+    if (info == NULL || !PortCharacters_IsCustomRuntimeId(info->runtime_id)) return 0;
+
+    texture_slot = side == 0 ? 23u : 22u;
+    if (sPortModPortrait[side] != NULL && sPortModPortraitId[side] == info->runtime_id) {
+        res = sPortModPortrait[side];
+        Res_RelocateOffsets(&res, res, res);
+        gCharSel->tex[texture_slot] = MTEX(res, 0);
+        gCharSel->side[side]->flags |= CHARSEL_SIDE_FACE_READY;
+        return 1;
+    }
+
+    if (sPortModPortrait[side] == NULL) {
+        sPortModPortrait[side] = Heap_Alloc(0x20800, 0x20, 0, 2);
+        if (sPortModPortrait[side] == NULL) return 0;
+    }
+    memset(sPortModPortrait[side], 0, 0x20800);
+    if (!PortCharacterLoader_DecodePortrait(info->runtime_id, sPortModPortrait[side],
+                                            0x20800, &decoded_size) ||
+        decoded_size == 0 || decoded_size > 0x20800) {
+        gCharSel->tex[texture_slot] = NULL;
+        gCharSel->side[side]->flags &= ~CHARSEL_SIDE_FACE_READY;
+        sPortModPortraitId[side] = 0;
+        return 0;
+    }
+
+    res = sPortModPortrait[side];
+    Res_RelocateOffsets(&res, res, res);
+    gCharSel->tex[texture_slot] = MTEX(res, 0);
+    sPortModPortraitId[side] = info->runtime_id;
+    gCharSel->faceAlpha[side] = 0.0f;
+    gCharSel->side[side]->flags |= CHARSEL_SIDE_FACE_READY;
+    return 1;
+}
+
 static void CharSel_PortDrawModOverlay(void) {
     extern void Font_PrintAsciiAt(s32 x, s32 y, char *str);
     extern FontStyle gFontStyle;
@@ -853,6 +911,12 @@ static void CharSel_PortDrawModOverlay(void) {
         s32 y = 214;
         if (gCharSel->side[side]->state == CHARSEL_ST_PORT_MODS) {
             char line[112];
+            if (sPortModTab[side] == 0) {
+                (void)CharSel_PortLoadModPortrait(side);
+            } else {
+                gCharSel->tex[side == 0 ? 23 : 22] = NULL;
+                gCharSel->side[side]->flags &= ~CHARSEL_SIDE_FACE_READY;
+            }
             s32 row;
             if (sPortModTab[side] == 0) {
                 sprintf(line, "INSTALLED FIGHTERS (%d)", (int)sPortModCount);
@@ -873,7 +937,13 @@ static void CharSel_PortDrawModOverlay(void) {
                              (int)(first + row + 1), info->name);
                     Font_PrintAsciiAt(x, y + 22 + row * 20, line);
                 }
-                if (sPortModCount == 0) Font_PrintAsciiAt(x, y + 34, "NO INSTALLED FIGHTERS");
+                if (sPortModCount == 0) {
+                    Font_PrintAsciiAt(x, y + 34, "NO INSTALLED FIGHTERS");
+                } else if (sPortModPortraitId[side] !=
+                           (PortCharacters_Get(sPortModIndex[side]) != NULL
+                                ? PortCharacters_Get(sPortModIndex[side])->runtime_id : 0)) {
+                    Font_PrintAsciiAt(x, y + 34, "PORTRAIT NOT AVAILABLE");
+                }
                 Font_PrintAsciiAt(x, y + 174, "UP/DOWN: BROWSE");
                 Font_PrintAsciiAt(x, y + 194, "CONFIRM: SELECT  CANCEL: BACK");
             } else {
@@ -1486,6 +1556,7 @@ void CharSel_Input(s32 *running) {
                     if (PortCharacterRuntime_IsBound(1)) {
                         gCharSel->side[1]->state = CHARSEL_ST_PORT_MODS;
                         sPortModTab[1] = 0;
+                        (void)CharSel_PortLoadModPortrait(1);
                     } else
 #endif
                     if (gCharSel->side[1]->flags & CHARSEL_SIDE_FORMS) {
@@ -1505,6 +1576,7 @@ void CharSel_Input(s32 *running) {
                         if (PortCharacterRuntime_IsBound(j)) {
                             gCharSel->side[j]->state = CHARSEL_ST_PORT_MODS;
                             sPortModTab[j] = 0;
+                            (void)CharSel_PortLoadModPortrait(j);
                         } else
 #endif
                         if (gCharSel->side[j]->flags & CHARSEL_SIDE_FORMS) {
@@ -1637,6 +1709,7 @@ void CharSel_Input(s32 *running) {
                             }
                         }
                         CS_SIDE->state = CHARSEL_ST_PORT_MODS;
+                        (void)CharSel_PortLoadModPortrait(CS_N);
                         Snd_PlaySe(2, 0x29);
                     } else {
                         Snd_PlaySe(1, 7);
@@ -1940,17 +2013,25 @@ void CharSel_Input(s32 *running) {
         case CHARSEL_ST_PORT_MODS:
             if (gPad[i].gameRepeat & 1 || gPad[i].gameRepeat & 2) {
                 sPortModTab[CS_N] = 1 - sPortModTab[CS_N];
+                if (sPortModTab[CS_N] == 0) {
+                    (void)CharSel_PortLoadModPortrait(CS_N);
+                } else {
+                    gCharSel->tex[CS_N == 0 ? 23 : 22] = NULL;
+                    CS_SIDE->flags &= ~CHARSEL_SIDE_FACE_READY;
+                }
                 Snd_PlaySe(1, 0);
             } else if (sPortModTab[CS_N] == 0 && (gPad[i].gameRepeat & 8)) {
                 if (sPortModCount > 0) {
                     sPortModIndex[CS_N]--;
                     if (sPortModIndex[CS_N] < 0) sPortModIndex[CS_N] = sPortModCount - 1;
+                    (void)CharSel_PortLoadModPortrait(CS_N);
                 }
                 Snd_PlaySe(2, 2);
             } else if (sPortModTab[CS_N] == 0 && (gPad[i].gameRepeat & 4)) {
                 if (sPortModCount > 0) {
                     sPortModIndex[CS_N]++;
                     if (sPortModIndex[CS_N] >= sPortModCount) sPortModIndex[CS_N] = 0;
+                    (void)CharSel_PortLoadModPortrait(CS_N);
                 }
                 Snd_PlaySe(2, 1);
             } else if (gPad[i].gamePressed & 0x200) {
