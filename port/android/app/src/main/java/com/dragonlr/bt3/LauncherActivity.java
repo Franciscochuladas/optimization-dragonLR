@@ -453,7 +453,7 @@ public class LauncherActivity extends Activity {
         String lower = name.toLowerCase(java.util.Locale.ROOT);
         if (section == 1) return lower.endsWith(".lua");
         if (section == 5) return lower.endsWith(".unk") || lower.equals("maps.txt");
-        if (section == 6) return isSupportedSong(lower);
+        if (section == 6) return isSupportedSong(lower) || lower.endsWith(".m4a");
         if (section == 7) return lower.endsWith(".pak");
         return section >= 2 && section <= 4;
     }
