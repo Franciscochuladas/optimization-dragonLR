@@ -2024,9 +2024,13 @@ public class LauncherActivity extends Activity {
         highlightedOption = option;
         option.setTextColor(HIGHLIGHT_COLOR);
         option.setBackground(createGoldSelectionFrame());
-        option.setShadowLayer(dp(4), 0, 0, Color.argb(100, 255, 190, 70));
-        option.animate().scaleX(1.025f).scaleY(1.025f)
-                .setDuration(110).start();
+        // Sin halo: la línea dorada es el único contorno del resaltado.
+        option.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
+        option.animate().cancel();
+        option.setScaleX(1f);
+        option.setScaleY(1f);
+        option.animate().scaleX(1.01f).scaleY(1.01f)
+                .setDuration(90).start();
     }
 
     private void updateHighlight(LinearLayout column, float x, float y) {
@@ -2043,6 +2047,45 @@ public class LauncherActivity extends Activity {
                     .setDuration(110).start();
             highlightedOption = null;
         }
+    }
+
+    private boolean trackingMenuTouch;
+
+    private void updateHighlightFromRawTouch(MotionEvent event) {
+        if (currentMenuColumn == null || event == null) return;
+        int[] location = new int[2];
+        currentMenuColumn.getLocationOnScreen(location);
+        float x = event.getRawX() - location[0];
+        float y = event.getRawY() - location[1];
+        updateHighlight(currentMenuColumn, x, y);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event != null && !transitioning) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    trackingMenuTouch = true;
+                    updateHighlightFromRawTouch(event);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (trackingMenuTouch) updateHighlightFromRawTouch(event);
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (trackingMenuTouch) updateHighlightFromRawTouch(event);
+                    trackingMenuTouch = false;
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    trackingMenuTouch = false;
+                    break;
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (event.getPointerCount() <= 2) trackingMenuTouch = false;
+                    break;
+            }
+        } else if (transitioning) {
+            trackingMenuTouch = false;
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     private void attachMenuInput(LinearLayout column) {
