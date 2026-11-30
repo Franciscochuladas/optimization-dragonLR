@@ -2012,27 +2012,19 @@ public class LauncherActivity extends Activity {
     }
 
     private Drawable createGoldSelectionFrame() {
-        GradientDrawable outer = new GradientDrawable();
-        outer.setColor(Color.TRANSPARENT);
-        outer.setStroke(dp(5), Color.argb(36, 255, 190, 55));
-        GradientDrawable middle = new GradientDrawable();
-        middle.setColor(Color.TRANSPARENT);
-        middle.setStroke(dp(3), Color.argb(95, 255, 195, 60));
-        GradientDrawable inner = new GradientDrawable();
-        inner.setColor(Color.TRANSPARENT);
-        inner.setStroke(dp(1), Color.argb(225, 255, 210, 90));
-        LayerDrawable frame = new LayerDrawable(new Drawable[] { outer, middle, inner });
-        frame.setLayerInset(1, dp(2), dp(2), dp(2), dp(2));
-        frame.setLayerInset(2, dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable frame = new GradientDrawable();
+        frame.setColor(Color.TRANSPARENT);
+        frame.setStroke(dp(1), Color.argb(155, 225, 177, 65));
         return frame;
     }
+
     private void highlightOption(TextView option) {
         if (option == null || !option.isEnabled() || highlightedOption == option) return;
         clearHighlight();
         highlightedOption = option;
         option.setTextColor(HIGHLIGHT_COLOR);
         option.setBackground(createGoldSelectionFrame());
-        option.setShadowLayer(dp(10.25f), 0, 0, Color.rgb(255, 183, 35));
+        option.setShadowLayer(dp(4), 0, 0, Color.argb(100, 255, 190, 70));
         option.animate().scaleX(1.025f).scaleY(1.025f)
                 .setDuration(110).start();
     }
