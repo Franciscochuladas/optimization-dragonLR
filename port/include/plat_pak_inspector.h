@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Read-only inspector for the PS2 NTSC-U BT3 PAK offset-table container. */
+/* Read-only inspector for the PS2 BT3 PAK offset-table container. Region provenance is external. */
 #define PORT_PAK_MAX_ENTRIES 65536u
 
 typedef enum PortPakEntryKind {
