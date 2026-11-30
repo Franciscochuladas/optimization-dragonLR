@@ -9,6 +9,10 @@
 
 /* Bind an installed package to a battle side. The stock base ID is returned separately. */
 int PortCharacterRuntime_Bind(int side, uint32_t runtime_id);
+/* Bind by the deterministic registry index shown by PortCharacters_Get(). */
+int PortCharacterRuntime_BindIndex(int side, int package_index);
+/* Get the metadata for the package currently bound to a side. The pointer is registry-owned. */
+const PortCharacterInfo *PortCharacterRuntime_GetInfo(int side);
 void PortCharacterRuntime_Clear(int side);
 int PortCharacterRuntime_Get(int side, uint32_t *runtime_id, int *base_character_id);
 int PortCharacterRuntime_IsBound(int side);
