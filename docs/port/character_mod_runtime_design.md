@@ -223,6 +223,25 @@ An oversized resource is rejected by both validators before it can be considered
 loader integration. These are buffer-safety limits, not proof that a file uses the correct
 PS2 resource format.
 
+### Isolated custom resource staging layer
+
+A separate API now exists in `port/include/plat_character_loader.h`, implemented by
+`port/src/plat_character_loader.c`. It exposes typed entry points for portrait, model,
+animation A, animation B, voice and side data. Each call resolves a package role, opens the
+resolved file, checks that the opened file is regular, enforces the role's sector-rounded
+capacity, reads the complete file into a zero-padded owned buffer, and returns its exact and
+padded sizes. The caller must release the buffer with `PortCharacterLoader_Release`.
+
+This layer is intentionally independent: it does not call or modify the stock `File_Request`,
+`BtlRes`, portrait unpacker, animation system or sound-bank loader. The normal loaders retain
+their original IDs and native behavior. The new functions currently stage raw package bytes only;
+they do not yet decode the PS2 resource formats or attach the resulting resources to a fighter.
+A standalone sanitizer test is provided at
+`port/tests/characters/test_character_loader.c`.
+
+The next integration step must build a separate custom-fighter runtime that owns these staged
+resources and invokes verified format-specific decoders. It must not redirect stock loader calls.
+
 The native API `PortCharacters_ResolveResource(runtime_id, role, out, capacity)` resolves
 a typed role and revalidates its manifest entry and file before returning a bounded path.
 `PortCharacters_ResolveAsset` remains available for other explicitly declared files.
