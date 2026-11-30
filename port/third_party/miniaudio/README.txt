@@ -1,6 +1,8 @@
 miniaudio.h: the audio device, mixing engine and (mp3, wav, flac) decoders of miniaudio, by David Reid.
 Used by port/src/gs/snd_ma.c: a song or sound mod from outside the disc that is not the game's own ADX is played
 here as it is, instead of being converted to ADX first.
+Android-only import note: `.m4a` is decoded to WAV by `LauncherActivity` using the platform MediaCodec API;
+this miniaudio build does not include an AAC/M4A decoder.
 
 Origin
   Repository  https://github.com/mackron/miniaudio
