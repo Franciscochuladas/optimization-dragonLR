@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Validate metadata and file layout of a DragonLR character-mod package.
+
+Authoring-time validation only: this does not install a fighter or make one selectable.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+MAX_BASE_CHARACTER_ID = 0xA0
+MANIFEST_NAME = "character.json"
+IDENT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
+
+
+def _safe_asset(root: Path, value: object, errors: list[str]) -> None:
+    if not isinstance(value, str) or not value.strip():
+        errors.append("each asset path must be a non-empty string")
+        return
+    rel = Path(value)
+    if rel.is_absolute() or any(part in ("", ".", "..") for part in rel.parts):
+        errors.append("unsafe asset path (must stay inside the package): %r" % value)
+        return
+    candidate = root / rel
+    try:
+        resolved_root = root.resolve(strict=True)
+        resolved = candidate.resolve(strict=True)
+        if os.path.commonpath((str(resolved_root), str(resolved))) != str(resolved_root):
+            errors.append("asset path escapes the package: %s" % value)
+        elif not resolved.is_file():
+            errors.append("asset is not a regular file: %s" % value)
+    except FileNotFoundError:
+        errors.append("asset file is missing: %s" % value)
+    except (OSError, ValueError) as exc:
+        errors.append("cannot validate asset %s: %s" % (value, exc))
+
+
+def validate(package: Path) -> tuple[list[str], dict]:
+    errors: list[str] = []
+    try:
+        root = package.resolve(strict=True)
+        if not root.is_dir():
+            return ["package path is not a directory"], {}
+        with (root / MANIFEST_NAME).open("r", encoding="utf-8") as stream:
+            data = json.load(stream)
+    except FileNotFoundError:
+        return ["missing %s" % MANIFEST_NAME], {}
+    except json.JSONDecodeError as exc:
+        return ["invalid JSON at line %d, column %d: %s" %
+                (exc.lineno, exc.colno, exc.msg)], {}
+    except OSError as exc:
+        return ["cannot read package: %s" % exc], {}
+
+    if not isinstance(data, dict):
+        return ["manifest root must be a JSON object"], {}
+
+    if data.get("schema") != 1:
+        errors.append("schema must be 1")
+    package_id = data.get("id")
+    if not isinstance(package_id, str) or not IDENT_RE.fullmatch(package_id):
+        errors.append("id must be 2-64 lowercase characters: a-z, 0-9, dot, underscore or hyphen")
+    for field in ("name", "version"):
+        value = data.get(field)
+        if not isinstance(value, str) or not value.strip():
+            errors.append("%s must be a non-empty string" % field)
+
+    # Existing roster IDs end at 0xA0. 0xA1..0xA4 are menu markers, not free IDs.
+    base_id = data.get("base_character_id")
+    if isinstance(base_id, bool) or not isinstance(base_id, int) or not 0 <= base_id <= MAX_BASE_CHARACTER_ID:
+        errors.append("base_character_id must reference an existing roster ID (0x00..0xA0); "
+                      "it does not allocate a new character ID")
+
+    assets = data.get("assets")
+    if not isinstance(assets, list) or not assets:
+        errors.append("assets must be a non-empty array of package-relative file paths")
+    else:
+        seen = set()
+        for asset in assets:
+            if isinstance(asset, str):
+                if asset in seen:
+                    errors.append("duplicate asset path: %s" % asset)
+                seen.add(asset)
+            _safe_asset(root, asset, errors)
+
+    if data.get("package_type", "replacement") != "replacement":
+        errors.append("package_type must be 'replacement'; new selectable fighters are not runtime-supported yet")
+    return errors, data
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path, help="directory containing character.json and its assets")
+    args = parser.parse_args()
+    errors, data = validate(args.package)
+    if errors:
+        print("Character package: INVALID")
+        for error in errors:
+            print(" - " + error)
+        return 1
+    print("Character package: VALID (metadata and files only)")
+    print(" Name: %s" % data["name"])
+    print(" ID: %s" % data["id"])
+    print(" Base roster ID: 0x%02X" % data["base_character_id"])
+    print(" Assets: %d" % len(data["assets"]))
+    print(" Note: this does not install the package or add a new selectable fighter.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
