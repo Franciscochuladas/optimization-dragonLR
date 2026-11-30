@@ -25,6 +25,18 @@ int PortCharacterRuntime_Bind(int side, uint32_t runtime_id) {
     return 1;
 }
 
+int PortCharacterRuntime_BindIndex(int side, int package_index) {
+    const PortCharacterInfo *info;
+    if (!valid_side(side) || package_index < 0 || package_index >= PortCharacters_Count()) return 0;
+    info = PortCharacters_Get(package_index);
+    return info != NULL && PortCharacterRuntime_Bind(side, info->runtime_id);
+}
+
+const PortCharacterInfo *PortCharacterRuntime_GetInfo(int side) {
+    if (!valid_side(side) || sRuntimeId[side] == 0) return NULL;
+    return PortCharacters_Find(sRuntimeId[side]);
+}
+
 void PortCharacterRuntime_Clear(int side) {
     if (!valid_side(side)) return;
     sRuntimeId[side] = 0;
