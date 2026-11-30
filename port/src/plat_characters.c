@@ -132,9 +132,36 @@ static int skip_value(Json *j) {
     if (*j->p == '[') { j->depth++; { int ok = skip_array(j); j->depth--; return ok; } }
     {
         const char *start = j->p;
-        while (j->p < j->end && *j->p != ',' && *j->p != ']' && *j->p != '}' &&
-               *j->p != ' ' && *j->p != '\t' && *j->p != '\r' && *j->p != '\n') j->p++;
-        return j->p > start;
+        const char *p;
+        if (j->end - j->p >= 4 && memcmp(j->p, "true", 4) == 0) j->p += 4;
+        else if (j->end - j->p >= 5 && memcmp(j->p, "false", 5) == 0) j->p += 5;
+        else if (j->end - j->p >= 4 && memcmp(j->p, "null", 4) == 0) j->p += 4;
+        else {
+            p = j->p;
+            if (p < j->end && *p == '-') p++;
+            if (p >= j->end) return 0;
+            if (*p == '0') p++;
+            else {
+                if (*p < '1' || *p > '9') return 0;
+                while (p < j->end && *p >= '0' && *p <= '9') p++;
+            }
+            if (p < j->end && *p == '.') {
+                p++;
+                if (p >= j->end || *p < '0' || *p > '9') return 0;
+                while (p < j->end && *p >= '0' && *p <= '9') p++;
+            }
+            if (p < j->end && (*p == 'e' || *p == 'E')) {
+                p++;
+                if (p < j->end && (*p == '+' || *p == '-')) p++;
+                if (p >= j->end || *p < '0' || *p > '9') return 0;
+                while (p < j->end && *p >= '0' && *p <= '9') p++;
+            }
+            j->p = p;
+        }
+        if (j->p == start) return 0;
+        if (j->p < j->end && *j->p != ',' && *j->p != ']' && *j->p != '}' &&
+            *j->p != ' ' && *j->p != '\t' && *j->p != '\r' && *j->p != '\n') return 0;
+        return 1;
     }
 }
 
@@ -167,8 +194,10 @@ static int field_span(const char *data, size_t size, const char *wanted, const c
             }
             j = v;
             ws(&j);
-            if (j.p < j.end && *j.p == ',') { j.p++; ws(&j); }
-            else break;
+            if (j.p < j.end && *j.p == ',') {
+                j.p++; ws(&j);
+                if (j.p < j.end && *j.p == '}') return 0;
+            } else break;
         }
         if (j.p >= j.end || *j.p++ != '}') return 0;
         ws(&j);
@@ -266,8 +295,10 @@ static int read_assets(const char *data, size_t size, CharPackage *pkg, const ch
         total += bytes;
         snprintf(pkg->assets[pkg->asset_count++], sizeof(pkg->assets[0]), "%s", asset);
         ws(&j);
-        if (j.p < j.end && *j.p == ',') { j.p++; ws(&j); }
-        else break;
+        if (j.p < j.end && *j.p == ',') {
+            j.p++; ws(&j);
+            if (j.p < j.end && *j.p == ']') return 0;
+        } else break;
     }
     if (j.p >= j.end || *j.p++ != ']') return 0;
     ws(&j);
