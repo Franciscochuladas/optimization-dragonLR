@@ -35,7 +35,9 @@ Six ADXT players (2 channels each, server frequency 30), created at startup:
 For a port: the CRI ADXT library these calls name is replaced by the port's own (`port/src/gs/snd_adx.c`: an ADX
 decoder feeding one SDL audio stream per player). A song or sound mod from outside the disc in mp3, wav or flac is
 played as it is instead, by miniaudio (`port/src/gs/snd_ma.c`); the file is told apart from the game's own ADX by
-its first bytes, so the whole of the disc stays on the ADX path. See docs/port/adding_songs.md.
+its first bytes, so the whole of the disc stays on the ADX path. On Android, the Launcher can additionally import
+`.m4a` by decoding a supported track with Android MediaCodec to WAV; miniaudio itself does not decode M4A. See
+docs/port/adding_songs.md.
 
 ## Sound effects: SOUNDS.IRX (game side verified; what the driver does is inferred)
 
