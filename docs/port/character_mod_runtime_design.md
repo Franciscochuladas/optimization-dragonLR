@@ -146,3 +146,39 @@ New techniques, animation event logic, hit/collision behavior, transformations a
 - Stock character selection and battles remain unchanged when no character packages are installed.
 
 Until all of these pass on a real Android build and in-game test, the feature must be labelled experimental/incomplete.
+
+
+## Implemented foundation on `bt3-android`
+
+The first native registry stage is now present:
+
+- `port/src/plat_characters.c` scans `BT3_MODS/characters` (Android resolves this to the shared `gamedata/mods/characters` folder). `BT3_CHARACTERS` can override the scan directory for tests.
+- `port/include/plat_characters.h` exposes an immutable metadata view through `PortCharacters_Count`, `PortCharacters_Get` and `PortCharacters_Find`.
+- `PortCharacters_Init` runs before the game's menu flow from the port's `Progress_Main` wrapper.
+- The scanner is deterministic, capped at 32 packages and validates schema, package ID, base roster ID, required metadata, duplicate assets, relative paths, symlinks, regular-file status, individual asset size (128 MiB) and total package assets (512 MiB).
+- Package IDs are mapped to a stable 32-bit hash in a separate custom namespace. This value is an opaque registry identity and must never be passed to the stock character tables.
+- Only manifests with `package_type: "fighter"` are registered. Replacement packages remain handled by the existing replacement system.
+- The Launcher now has a **Personajes** category. It imports only the selected root folder into `gamedata/mods/characters/<folder>`, preserving its internal directory structure.
+
+Current manifest contract for this registry stage:
+
+```json
+{
+  "schema": 1,
+  "package_type": "fighter",
+  "id": "example-fighter",
+  "name": "Example Fighter",
+  "version": "1.0.0",
+  "base_character_id": 12,
+  "assets": [
+    "assets/portrait.bin",
+    "assets/model.bin",
+    "assets/animation.bin",
+    "assets/voice.bin"
+  ]
+}
+```
+
+The asset paths above are illustrative: the registry verifies their existence and bounds, but does not yet interpret or load those resource formats. The Launcher list currently reports package folders and manifest presence; the native registry performs the actual validation at game startup.
+
+**Not implemented yet:** custom character-select cells, battle resource redirection, custom portraits/name rendering, gameplay parameter overrides, new techniques or mechanics, persistence, and online/replay compatibility. A registered metadata entry is not yet a playable character.
