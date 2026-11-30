@@ -15,8 +15,6 @@ import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.provider.DocumentsContract;
-import android.provider.OpenableColumns;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -74,9 +72,7 @@ public class LauncherActivity extends Activity {
     private TextView extractionProgressLabel;
     private static final int REQUEST_IMPORT_ISO = 1401;
     private static final int REQUEST_SAVE_LOG = 1402;
-    private static final int REQUEST_IMPORT_SONGS = 1403;
-    private static final int REQUEST_IMPORT_TEXTURES = 1404;
-    private String pendingLogText = "";
+custom request ids    private String pendingLogText = "";
     private static final String PREFS_LIBRARY = "dragonlr_iso_library";
     private static final String PREF_LIBRARY_JSON = "entries";
     private static final String PREF_SELECTED_FOLDER = "selected_folder";
@@ -308,20 +304,16 @@ public class LauncherActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         boolean textures = section == 2;
-        content.addView(createPanelText(textures ? "TEXTURAS" : "MUSICAS", 23, HIGHLIGHT_COLOR),
+        content.addView(createPanelText(textures ? "TEXTURAS" : "MÚSICAS", 23, HIGHLIGHT_COLOR),
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
         if (textures) {
-            addSettingNote(content, "Importa una carpeta de texturas conservando su estructura de archivos. Se instalará como reemplazo de archivos del juego y estará disponible al iniciar la próxima partida.");
-            addPanelAction(content, "IMPORTAR CARPETA DE TEXTURAS", true, this::pickTextureFolder);
-            File directory = sharedModsDirectory();
-            addSettingNote(content, "Destino: gamedata/mods");
-            addManagedFiles(content, directory, true);
+            addSettingNote(content, "Contenido detectado en la carpeta de reemplazos que ya utiliza el motor. No se crea otro sistema de texturas.");
+            addSettingNote(content, "Ruta: gamedata/mods");
+            addExistingFiles(content, sharedModsDirectory(), true);
         } else {
-            addSettingNote(content, "Añade música en formato MP3, WAV, FLAC o ADX. Las pistas aparecerán en la selección de música al iniciar el juego.");
-            addPanelAction(content, "AÑADIR MÚSICA", true, this::pickSongs);
-            File directory = songsDirectory();
-            addSettingNote(content, "Destino: songs");
-            addManagedFiles(content, directory, false);
+            addSettingNote(content, "Canciones detectadas por el sistema nativo de música. Los archivos nuevos se incorporan al iniciar el juego.");
+            addSettingNote(content, "Ruta: songs");
+            addExistingFiles(content, songsDirectory(), false);
         }
         currentMenuRoot.addView(panelRoot);
         activeSidePanel = panelRoot;
@@ -330,180 +322,46 @@ public class LauncherActivity extends Activity {
         panelRoot.animate().translationX(0f).alpha(1f).setDuration(TRANSITION_IN_DURATION).start();
     }
 
-    private void addManagedFiles(LinearLayout content, File directory, boolean folders) {
-        if (directory == null) {
-            addSettingNote(content, "No se pudo acceder al almacenamiento de la aplicación.");
+    private void addExistingFiles(LinearLayout content, File directory, boolean textures) {
+        if (directory == null || !directory.isDirectory()) {
+            addSettingNote(content, textures
+                    ? "Todavía no hay archivos de reemplazo instalados."
+                    : "Todavía no hay canciones añadidas.");
             return;
         }
-        File[] entries = directory.listFiles();
-        if (entries == null || entries.length == 0) {
-            addSettingNote(content, folders ? "Todavía no hay paquetes de texturas instalados." : "Todavía no hay canciones añadidas.");
+        List<String> files = new ArrayList<>();
+        collectExistingFiles(directory, directory, files, textures, 0);
+        if (files.isEmpty()) {
+            addSettingNote(content, textures
+                    ? "Todavía no hay archivos de reemplazo instalados."
+                    : "Todavía no hay canciones añadidas.");
             return;
         }
+        for (String file : files) addSettingNote(content, "• " + file);
+        if (files.size() >= 100) addSettingNote(content, "Se muestran los primeros 100 archivos.");
+    }
+
+    private void collectExistingFiles(File base, File current, List<String> files,
+                                      boolean textures, int depth) {
+        if (depth > 12 || files.size() >= 100) return;
+        File[] entries = current.listFiles();
+        if (entries == null) return;
         java.util.Arrays.sort(entries, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         for (File entry : entries) {
-            if (folders && !entry.isDirectory()) continue;
-            if (!folders && (!entry.isFile() || !isSupportedSong(entry.getName()))) continue;
-            String label = entry.getName() + (entry.isDirectory() ? "/" : "  ·  " + readableSize(entry.length()));
-            addPanelAction(content, label, true, () -> new AlertDialog.Builder(this)
-                    .setTitle("Eliminar elemento")
-                    .setMessage("¿Quieres eliminar " + entry.getName() + "?")
-                    .setNegativeButton("CANCELAR", null)
-                    .setPositiveButton("ELIMINAR", (dialog, which) -> {
-                        if (deleteRecursively(entry)) {
-                            Toast.makeText(this, "Elemento eliminado.", Toast.LENGTH_SHORT).show();
-                            showModsPanel(folders ? 2 : 3);
-                        } else {
-                            Toast.makeText(this, "No se pudo eliminar el elemento.", Toast.LENGTH_LONG).show();
-                        }
-                    }).show());
+            if (files.size() >= 100) return;
+            if (entry.isDirectory()) {
+                collectExistingFiles(base, entry, files, textures, depth + 1);
+            } else if (entry.isFile() && (textures || isSupportedSong(entry.getName()))) {
+                String relative = base.toURI().relativize(entry.toURI()).getPath();
+                files.add(relative.isEmpty() ? entry.getName() : relative);
+            }
         }
-    }
-
-    private String readableSize(long bytes) {
-        if (bytes < 1024) return bytes + " B";
-        if (bytes < 1024L * 1024L) return String.format(java.util.Locale.ROOT, "%.1f KB", bytes / 1024.0);
-        return String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
-    }
-
-    private boolean deleteRecursively(File file) {
-        if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            if (children != null) for (File child : children) if (!deleteRecursively(child)) return false;
-        }
-        return file.delete();
     }
 
     private boolean isSupportedSong(String name) {
         String lower = name.toLowerCase(java.util.Locale.ROOT);
         return lower.endsWith(".mp3") || lower.endsWith(".wav")
                 || lower.endsWith(".flac") || lower.endsWith(".adx");
-    }
-
-    private String safeFileName(String name) {
-        if (name == null) return "";
-        String safe = name.replaceAll("[\\\\/:*?\\\"<>|]", "_").trim();
-        return safe.equals(".") || safe.equals("..") ? "" : safe;
-    }
-
-    private File uniqueFile(File directory, String name) {
-        File candidate = new File(directory, name);
-        if (!candidate.exists()) return candidate;
-        int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
-        String ext = dot > 0 ? name.substring(dot) : "";
-        for (int i = 2; i < 10000; i++) {
-            candidate = new File(directory, base + " (" + i + ")" + ext);
-            if (!candidate.exists()) return candidate;
-        }
-        return null;
-    }
-
-    private void pickSongs() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("audio/*");
-        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        startActivityForResult(intent, REQUEST_IMPORT_SONGS);
-    }
-
-    private void pickTextureFolder() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(intent, REQUEST_IMPORT_TEXTURES);
-    }
-
-    private String documentName(Uri uri) {
-        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) return cursor.getString(0);
-        } catch (Exception ignored) { }
-        return "";
-    }
-
-    private void importSong(Uri uri) {
-        String name = safeFileName(documentName(uri));
-        if (name.isEmpty() || !isSupportedSong(name)) {
-            Toast.makeText(this, "Formato no compatible. Usa MP3, WAV, FLAC o ADX.", Toast.LENGTH_LONG).show();
-            return;
-        }
-        File directory = songsDirectory();
-        if (directory == null || (!directory.isDirectory() && !directory.mkdirs())) {
-            Toast.makeText(this, "No se pudo crear la carpeta de música.", Toast.LENGTH_LONG).show();
-            return;
-        }
-        File destination = uniqueFile(directory, name);
-        if (destination == null) return;
-        try (InputStream input = getContentResolver().openInputStream(uri);
-             FileOutputStream output = new FileOutputStream(destination)) {
-            if (input == null) throw new java.io.IOException("No se pudo abrir el archivo.");
-            byte[] buffer = new byte[32768];
-            int count;
-            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-            DiagnosticsManager.record("Música importada: " + destination.getName());
-        } catch (Exception error) {
-            destination.delete();
-            Toast.makeText(this, "No se pudo importar la música.", Toast.LENGTH_LONG).show();
-            return;
-        }
-    }
-
-    private int copyTextureTree(Uri treeUri, Uri folderUri, File destination) throws Exception {
-        if (!destination.exists() && !destination.mkdirs()) throw new java.io.IOException("No se pudo crear el destino.");
-        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-                treeUri, DocumentsContract.getDocumentId(folderUri));
-        String[] projection = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE};
-        int copied = 0;
-        try (Cursor cursor = getContentResolver().query(childrenUri, projection, null, null, null)) {
-            if (cursor == null) throw new java.io.IOException("No se pudo leer la carpeta seleccionada.");
-            while (cursor.moveToNext()) {
-                String id = cursor.getString(0);
-                String name = safeFileName(cursor.getString(1));
-                String mime = cursor.getString(2);
-                if (name.isEmpty()) continue;
-                Uri childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id);
-                File target = new File(destination, name);
-                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    copied += copyTextureTree(treeUri, childUri, target);
-                } else {
-                    try (InputStream input = getContentResolver().openInputStream(childUri);
-                         FileOutputStream output = new FileOutputStream(target)) {
-                        if (input == null) continue;
-                        byte[] buffer = new byte[32768];
-                        int count;
-                        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-                        copied++;
-                    }
-                }
-            }
-        }
-        return copied;
-    }
-
-    private void importTextureFolder(Uri treeUri) {
-        File destination = sharedModsDirectory();
-        if (destination == null) {
-            Toast.makeText(this, "No se pudo acceder al almacenamiento de la aplicación.", Toast.LENGTH_LONG).show();
-            return;
-        }
-        try {
-            getContentResolver().takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            int copied = copyTextureTree(treeUri, treeUri, destination);
-            DiagnosticsManager.record("Paquete de texturas importado: " + copied + " archivos.");
-            Toast.makeText(this, copied + " archivos de textura importados.", Toast.LENGTH_LONG).show();
-        } catch (Exception error) {
-            DiagnosticsManager.record("Error al importar texturas: " + error.getMessage());
-            Toast.makeText(this, "No se pudo importar la carpeta de texturas.", Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void refreshModsPanel(int section) {
-        if (activeSidePanel != null && currentMenuRoot != null) {
-            activeSidePanel.animate().cancel();
-            currentMenuRoot.removeView(activeSidePanel);
-            activeSidePanel = null;
-        }
-        showModsPanel(section);
     }
 
     private void showEmpezarMenu() {
@@ -1831,38 +1689,6 @@ public class LauncherActivity extends Activity {
             return;
         }
         if (resultCode != RESULT_OK || data == null) return;
-        if (requestCode == REQUEST_IMPORT_SONGS) {
-            int imported = 0;
-            if (data.getClipData() != null) {
-                for (int i = 0; i < data.getClipData().getItemCount(); i++) {
-                    Uri song = data.getClipData().getItemAt(i).getUri();
-                    if (song != null) {
-                        int before = songsDirectory() != null && songsDirectory().exists()
-                                ? songsDirectory().listFiles() == null ? 0 : songsDirectory().listFiles().length : 0;
-                        importSong(song);
-                        int after = songsDirectory() != null && songsDirectory().listFiles() != null
-                                ? songsDirectory().listFiles().length : before;
-                        if (after > before) imported++;
-                    }
-                }
-            } else if (data.getData() != null) {
-                importSong(data.getData());
-                imported = 1;
-            }
-            if (imported > 0) {
-                Toast.makeText(this, imported + " archivo(s) de música añadidos. Se aplicarán al iniciar el juego.", Toast.LENGTH_LONG).show();
-                if (menuScreen == 5 && activePanel == 3) refreshModsPanel(3);
-            }
-            return;
-        }
-        if (requestCode == REQUEST_IMPORT_TEXTURES) {
-            Uri folder = data.getData();
-            if (folder != null) {
-                importTextureFolder(folder);
-                if (menuScreen == 5 && activePanel == 2) refreshModsPanel(2);
-            }
-            return;
-        }
         if (requestCode != REQUEST_IMPORT_ISO) return;
         Uri uri = data.getData();
         if (uri == null) return;
