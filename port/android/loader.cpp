@@ -138,7 +138,7 @@ bool install(const std::string &root, const std::string &requestedIso, const std
                 // the installer writes line breaks as the two characters \n
                 lines.push_back("");
                 for (size_t a = 0; a <= error.size();) {
-                    size_t b = error.find("\\n", a);
+                    size_t b = error.find("\n", a);
                     lines.push_back(error.substr(a, b == std::string::npos ? b : b - a));
                     if (b == std::string::npos) {
                         break;
@@ -360,9 +360,9 @@ int main(int, char **) {
     const std::string selectedStagesDir =
             !is_directory(stagesDir) && is_directory(legacyStagesDir) ? legacyStagesDir : stagesDir;
     setenv("BT3_STAGES", selectedStagesDir.c_str(), 1);
-    fprintf(stderr, "bt3: shared mods in %s\\n", modsDir.c_str());
-    fprintf(stderr, "bt3: shared songs in %s\\n", songsDir.c_str());
-    fprintf(stderr, "bt3: shared stages in %s\\n", selectedStagesDir.c_str());
+    fprintf(stderr, "bt3: shared mods in %s\n", modsDir.c_str());
+    fprintf(stderr, "bt3: shared songs in %s\n", songsDir.c_str());
+    fprintf(stderr, "bt3: shared stages in %s\n", selectedStagesDir.c_str());
 
     std::string why;
     void *game = load_game(why);
