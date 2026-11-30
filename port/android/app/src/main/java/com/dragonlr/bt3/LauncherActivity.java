@@ -335,31 +335,31 @@ public class LauncherActivity extends Activity {
         addModImportActions(content, section);
 
         if (section == 1) {
-            addSettingNote(content, "Activa o desactiva cada Mod Lua desde aquí. El estado se guarda en bt3_mods.txt y el motor lo aplica al iniciar el juego. F1 > Mods conserva sus ajustes internos.");
+            addSettingNote(content, "Formato aceptado: archivos .lua. El motor carga los scripts Lua y aplica su estado al iniciar el juego. F1 > Mods conserva sus ajustes internos.");
             addSettingNote(content, "Ruta: gamedata/mods");
             addLuaMods(content, sharedModsDirectory());
         } else if (section == 2) {
-            addSettingNote(content, "Reemplazos de texturas mediante las rutas originales del juego.");
+            addSettingNote(content, "Formato aceptado: recursos de textura en el formato binario nativo que espera cada ruta/ID de BT3 (por ejemplo, recursos internos identificados como #AMT). No se convierten imágenes PNG/JPG automáticamente; deben estar preparadas para el cargador original.");
             addSettingNote(content, "Ruta: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 3) {
-            addSettingNote(content, "Los modelos se reemplazan mediante los archivos e identificadores originales del juego. No existe una carpeta independiente para ellos.");
+            addSettingNote(content, "Formato aceptado: recursos de modelo en el formato binario nativo que espera cada ruta/ID de BT3 (por ejemplo, estructuras #AMO/#AMG). No se convierten OBJ/FBX automáticamente; deben conservar la estructura que espera el motor.");
             addSettingNote(content, "Ruta compartida: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 4) {
-            addSettingNote(content, "Las voces utilizan el mismo sistema de reemplazo por ruta e identificador que los demás archivos del juego.");
+            addSettingNote(content, "Formato aceptado: archivos de voz en el formato nativo que espera cada ruta/ID del juego. Esta sección no convierte MP3/WAV ni valida la extensión: el recurso debe ser compatible con el cargador original.");
             addSettingNote(content, "Ruta compartida: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 5) {
-            addSettingNote(content, "Escenarios añadidos por el sistema nativo. El motor reconoce archivos .unk y el manifiesto opcional maps.txt.");
+            addSettingNote(content, "Formatos aceptados: archivos de escenario .unk y manifiesto opcional maps.txt. El motor utiliza estos archivos para registrar los escenarios adicionales.");
             addSettingNote(content, "Ruta: stages");
             addStageFiles(content, stagesDirectory());
         } else if (section == 6) {
-            addSettingNote(content, "Canciones detectadas por el sistema nativo de música. Los archivos nuevos se incorporan al iniciar el juego.");
+            addSettingNote(content, "Formatos de audio aceptados: .mp3, .wav, .flac y .adx. Las canciones nuevas se detectan al iniciar el juego.");
             addSettingNote(content, "Ruta: songs");
             addExistingFiles(content, songsDirectory(), section);
         } else {
-            addSettingNote(content, "Cada personaje se importa como un paquete completo. Selecciona la carpeta raíz que contiene character.json; se conservarán sus subcarpetas y recursos.");
+            addSettingNote(content, "Formatos aceptados: paquetes .pak basados en ZIP que incluyan character.json, o una carpeta raíz de personaje con ese manifiesto. Los .pak propietarios y los formatos nativos de BT3 todavía no se extraen ni convierten aquí.");
             addSettingNote(content, "Ruta: gamedata/mods/characters");
             addCharacterPackages(content);
         }
