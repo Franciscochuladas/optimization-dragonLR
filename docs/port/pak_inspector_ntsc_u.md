@@ -1,8 +1,10 @@
 # BT3 PS2 NTSC-U PAK inspection
 
-DragonLR's first PAK inspection layer is read-only. It validates the outer
-offset-table container and inventories entry ranges. It does not unpack,
-rewrite, install, convert payloads, or make a character playable.
+DragonLR's first PAK inspection layer is read-only. It validates the PS2
+Little Endian outer offset-table container and inventories entry ranges. It
+does not unpack, rewrite, install, convert payloads, or make a character playable.
+The parser cannot determine a PAK's game region from this generic table; NTSC-U
+provenance must come from extracting it from the American ISO's PZS3US1.AFS.
 
 ## Confirmed outer-container evidence
 
@@ -19,10 +21,12 @@ not require a fixed 16- or 64-byte alignment.
 
 ## NTSC-U profile
 
-This parser targets the PS2 build: NTSC-U resource names/indices and
-Little Endian outer tables. Wii/Big Endian is not accepted as a supported
-profile. An entry beginning with LIPS or LIPW is reported only as a signature
-hint; LIPW is surfaced so an unexpected Wii payload can be noticed.
+This parser accepts the PS2 Little Endian PAK container layout. For DragonLR's
+current game-data profile, callers must source the PAK from the American
+NTSC-U ISO (PZS3US1.AFS); the parser itself does not infer region or validate
+AFL resource names/indices. Wii/Big Endian outer tables are not supported.
+An entry beginning with LIPS or LIPW is reported only as a signature hint;
+LIPW is surfaced so an unexpected Wii payload can be noticed.
 
 ## Opaque payloads
 
