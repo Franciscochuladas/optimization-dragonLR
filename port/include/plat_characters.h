@@ -20,5 +20,7 @@ void PortCharacters_Init(void);
 int PortCharacters_Count(void);
 const PortCharacterInfo *PortCharacters_Get(int index);
 const PortCharacterInfo *PortCharacters_Find(uint32_t runtime_id);
+/* Returns a full path only for an asset declared by the package manifest and revalidated on access. */
+int PortCharacters_ResolveAsset(uint32_t runtime_id, const char *relative, char *out, unsigned capacity);
 
 #endif
