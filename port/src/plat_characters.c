@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include "plat_characters.h"
 
@@ -117,18 +118,6 @@ static int skip_object(Json *j) {
     }
 }
 
-static int skip_value(Json *j) {
-    char ignored[2];
-    ws(j);
-    if (j->p >= j->end || j->depth >= PORT_CHAR_DEPTH_MAX) return 0;
-    if (*j->p == '"') return string_value(j, ignored, sizeof(ignored)) ? 1 : skip_long_string(j);
-    if (*j->p == '{') { j->depth++; { int ok = skip_object(j); j->depth--; return ok; } }
-    if (*j->p == '[') { j->depth++; { int ok = skip_array(j); j->depth--; return ok; } }
-    while (j->p < j->end && *j->p != ',' && *j->p != ']' && *j->p != '}' &&
-           *j->p != ' ' && *j->p != '\t' && *j->p != '\r' && *j->p != '\n') j->p++;
-    return 1;
-}
-
 /* Used only when skipping a JSON string whose value is not needed. */
 static int skip_long_string(Json *j) {
     int escaped = 0;
@@ -142,6 +131,20 @@ static int skip_long_string(Json *j) {
     return 0;
 }
 
+static int skip_value(Json *j) {
+    ws(j);
+    if (j->p >= j->end || j->depth >= PORT_CHAR_DEPTH_MAX) return 0;
+    if (*j->p == '"') return skip_long_string(j);
+    if (*j->p == '{') { j->depth++; { int ok = skip_object(j); j->depth--; return ok; } }
+    if (*j->p == '[') { j->depth++; { int ok = skip_array(j); j->depth--; return ok; } }
+    {
+        const char *start = j->p;
+        while (j->p < j->end && *j->p != ',' && *j->p != ']' && *j->p != '}' &&
+               *j->p != ' ' && *j->p != '\t' && *j->p != '\r' && *j->p != '\n') j->p++;
+        return j->p > start;
+    }
+}
+
 /* Finds a top-level property and returns its raw JSON value span. */
 static int field_span(const char *data, size_t size, const char *wanted, const char **begin, const char **end) {
     Json j;
@@ -150,25 +153,37 @@ static int field_span(const char *data, size_t size, const char *wanted, const c
     ws(&j);
     if (j.p >= j.end || *j.p++ != '{') return 0;
     ws(&j);
-    while (j.p < j.end && *j.p != '}') {
-        const char *value;
-        if (!string_value(&j, key, sizeof(key))) return 0;
-        ws(&j);
-        if (j.p >= j.end || *j.p++ != ':') return 0;
-        ws(&j);
-        value = j.p;
-        if (strcmp(key, wanted) == 0) {
-            Json v = j;
+    {
+        int found = 0;
+        const char *saved_begin = NULL, *saved_end = NULL;
+        while (j.p < j.end && *j.p != '}') {
+            const char *value;
+            Json v;
+            if (!string_value(&j, key, sizeof(key))) return 0;
+            ws(&j);
+            if (j.p >= j.end || *j.p++ != ':') return 0;
+            ws(&j);
+            value = j.p;
+            v = j;
             if (!skip_value(&v)) return 0;
-            *begin = value; *end = v.p;
-            return 1;
+            if (strcmp(key, wanted) == 0) {
+                if (found) return 0;
+                found = 1;
+                saved_begin = value;
+                saved_end = v.p;
+            }
+            j = v;
+            ws(&j);
+            if (j.p < j.end && *j.p == ',') { j.p++; ws(&j); }
+            else break;
         }
-        if (!skip_value(&j)) return 0;
+        if (j.p >= j.end || *j.p++ != '}') return 0;
         ws(&j);
-        if (j.p < j.end && *j.p == ',') { j.p++; ws(&j); }
-        else break;
+        if (j.p != j.end || !found) return 0;
+        *begin = saved_begin;
+        *end = saved_end;
+        return 1;
     }
-    return 0;
 }
 
 static int read_string_field(const char *data, size_t size, const char *key, char *out, size_t cap) {
@@ -285,7 +300,7 @@ static int valid_id(const char *id) {
 }
 
 static int load_package(const char *dir, const char *folder, CharPackage *pkg) {
-    char manifest[1024], data[PORT_CHAR_MANIFEST_MAX + 1];
+    char manifest[1024], package_dir[1024], data[PORT_CHAR_MANIFEST_MAX + 1];
     char type[32];
     struct stat st;
     FILE *fp;
@@ -293,7 +308,8 @@ static int load_package(const char *dir, const char *folder, CharPackage *pkg) {
     int schema, base;
     long name_len;
     memset(pkg, 0, sizeof(*pkg));
-    if (snprintf(manifest, sizeof(manifest), "%s/%s/%s", dir, folder, PORT_CHAR_MANIFEST) >= (int)sizeof(manifest)) return 0;
+    if (snprintf(package_dir, sizeof(package_dir), "%s/%s", dir, folder) >= (int)sizeof(package_dir) ||
+        snprintf(manifest, sizeof(manifest), "%s/%s", package_dir, PORT_CHAR_MANIFEST) >= (int)sizeof(manifest)) return 0;
     if (lstat(manifest, &st) != 0 || !S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ||
         st.st_size <= 0 || st.st_size > PORT_CHAR_MANIFEST_MAX) return 0;
     fp = fopen(manifest, "rb");
@@ -311,12 +327,12 @@ static int load_package(const char *dir, const char *folder, CharPackage *pkg) {
         !read_string_field(data, got, "version", pkg->info.version, sizeof(pkg->info.version)) ||
         pkg->info.version[0] == '\0' ||
         !read_int_field(data, got, "base_character_id", &base) || base > 0xA0 ||
-        !read_assets(data, got, pkg, manifest)) {
+        !read_assets(data, got, pkg, package_dir)) {
         return 0;
     }
     pkg->info.base_character_id = base;
     pkg->info.runtime_id = package_hash(pkg->info.package_id);
-    name_len = snprintf(pkg->info.directory, sizeof(pkg->info.directory), "%s/%s", dir, folder);
+    name_len = snprintf(pkg->info.directory, sizeof(pkg->info.directory), "%s", package_dir);
     return name_len > 0 && name_len < (long)sizeof(pkg->info.directory);
 }
 
