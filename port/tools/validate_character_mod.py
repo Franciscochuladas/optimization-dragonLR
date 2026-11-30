@@ -59,8 +59,8 @@ def validate(package: Path) -> tuple[list[str], dict]:
     if not isinstance(data, dict):
         return ["manifest root must be a JSON object"], {}
 
-    if isinstance(data.get("schema"), bool) or data.get("schema") != 1:
-        errors.append("schema must be 1")
+    if isinstance(data.get("schema"), bool) or data.get("schema") != 2:
+        errors.append("schema must be 2 for typed fighter resource roles")
     package_id = data.get("id")
     if not isinstance(package_id, str) or not IDENT_RE.fullmatch(package_id):
         errors.append("id must be 2-64 lowercase characters: a-z, 0-9, dot, underscore or hyphen")
