@@ -21,7 +21,7 @@ def _safe_asset(root: Path, value: object, errors: list[str]) -> None:
         return
     rel = Path(value)
     win = PureWindowsPath(value)
-    if ("\\\\" in value or "\x00" in value or rel.is_absolute() or win.is_absolute() or win.drive
+    if ("\\" in value or "\x00" in value or rel.is_absolute() or win.is_absolute() or win.drive
             or any(part in ("", ".", "..") for part in rel.parts)
             or any(part in ("", ".", "..") for part in win.parts)):
         errors.append("unsafe asset path (must stay inside the package): %r" % value)
