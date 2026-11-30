@@ -399,6 +399,9 @@ static const char *sDclutSamplers[3] = {"depthTex", "auxTex", "clutTex"};
 typedef struct Pipe { uint32_t key, bkey, wmask; int ztst, zwrite, topo, vu, fx, nz, wb, shadow; } Pipe;
 static Pipe sPipes[1024];
 static int sPipeCount;
+#define PIPE_HASH_SIZE 2048u
+/* Stores pipeline index + 1; zero marks an unused slot. */
+static uint16_t sPipeHash[PIPE_HASH_SIZE];
 
 static void target_ensure(int i);
 static void target_drop(int i);
@@ -526,13 +529,26 @@ static void pipe_decode(Pipe *p, uint32_t key) {
 }
 
 static int pipe_get(uint32_t key) {
-    int i;
-    for (i = 0; i < sPipeCount; i++) {
-        if (sPipes[i].key == key) { return i; }
+    /* Pipeline keys are queried for nearly every draw. Keep lookup bounded and avoid
+       scanning every pipeline as the cache grows. The table is twice the cache size,
+       so linear probing stays short at the maximum of 1024 entries. */
+    uint32_t slot = (key * 2654435761u) >> 21;
+    uint32_t probes;
+
+    for (probes = 0; probes < PIPE_HASH_SIZE; probes++) {
+        uint16_t entry = sPipeHash[slot];
+        if (entry == 0) {
+            int index;
+            if (sPipeCount == 1024) { return 0; }
+            index = sPipeCount++;
+            pipe_decode(&sPipes[index], key);
+            sPipeHash[slot] = (uint16_t)(index + 1);
+            return index;
+        }
+        if (sPipes[entry - 1].key == key) { return (int)(entry - 1); }
+        slot = (slot + 1u) & (PIPE_HASH_SIZE - 1u);
     }
-    if (sPipeCount == 1024) { return 0; }
-    pipe_decode(&sPipes[sPipeCount], key);
-    return sPipeCount++;
+    return 0;
 }
 
 static GLuint sCurProgram;
