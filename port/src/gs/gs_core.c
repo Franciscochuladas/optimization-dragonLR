@@ -1421,7 +1421,7 @@ static int render_thread_wanted(void) {
 #endif
     /* This renderer thread is intended for Vulkan on devices with spare CPU cores.
        OpenGL uses a thread-affine context, and small CPUs lose more to synchronization than they gain. */
-    if (want && (Port_Setting("gpu_api", 0) != 0 || SDL_GetNumLogicalCPUCores() <= 2)) {
+    if (want && (Port_Setting("gpu_api", 2) == 1 || SDL_GetNumLogicalCPUCores() <= 2)) {
         want = 0;
     }
     return want;
