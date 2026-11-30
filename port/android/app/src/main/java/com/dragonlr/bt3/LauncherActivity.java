@@ -364,11 +364,12 @@ public class LauncherActivity extends Activity {
 
 
     private void addModImportActions(LinearLayout content, int section) {
-        // Todas las categorías importan paquetes mediante una única carpeta raíz.
-        // Así se conserva la estructura interna y los recursos auxiliares del mod.
+        // Ambas modalidades están disponibles en todas las categorías:
+        // archivos sueltos o una carpeta raíz con toda su estructura.
+        addImportAction(content, "AÑADIR ARCHIVO(S)", () -> openModFilePicker(section));
         addImportAction(content, "AÑADIR CARPETA COMPLETA", () -> openModFolderPicker(section));
-        if (section == 1) addSettingNote(content, "Selecciona la carpeta raíz del Mod Lua. Debe contener mod.lua y puede incluir sus propios recursos y subcarpetas.");
-        else addSettingNote(content, "Selecciona la carpeta raíz del mod para conservar juntos sus archivos, subcarpetas y rutas internas.");
+        if (section == 1) addSettingNote(content, "Para un Mod Lua completo, selecciona la carpeta raíz que contiene mod.lua. También puedes añadir archivos .lua individuales.");
+        else addSettingNote(content, "Puedes importar archivos individuales o seleccionar la carpeta raíz del mod para conservar su estructura interna.");
     }
 
     private void addImportAction(LinearLayout content, String label, Runnable action) {
