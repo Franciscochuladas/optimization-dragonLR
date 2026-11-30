@@ -325,6 +325,54 @@ static int valid_id(const char *id) {
     return 1;
 }
 
+
+static const char *sResourceKeys[PORT_CHAR_RESOURCE_COUNT] = {
+    "portrait", "model", "animation_a", "animation_b", "voice", "side_data"
+};
+
+/* Parse the entire allow-list; do not accept a match in a malformed/truncated array. */
+static int asset_is_declared(const char *data, size_t size, const char *wanted) {
+    const char *b, *e;
+    Json j;
+    int found = 0;
+    if (!field_span(data, size, "assets", &b, &e)) return 0;
+    j.p = b; j.end = e; j.depth = 0;
+    ws(&j);
+    if (j.p >= j.end || *j.p++ != '[') return 0;
+    ws(&j);
+    while (j.p < j.end && *j.p != ']') {
+        char asset[PORT_CHAR_PATH_MAX];
+        if (!string_value(&j, asset, sizeof(asset))) return 0;
+        if (strcmp(asset, wanted) == 0) found = 1;
+        ws(&j);
+        if (j.p < j.end && *j.p == ',') {
+            j.p++; ws(&j);
+            if (j.p < j.end && *j.p == ']') return 0;
+        } else break;
+    }
+    if (j.p >= j.end || *j.p++ != ']') return 0;
+    ws(&j);
+    return j.p == e && found;
+}
+
+static int validate_resource_roles(const char *data, size_t size, const char *package_dir) {
+    const char *rb, *re;
+    int i;
+    if (!field_span(data, size, "resources", &rb, &re)) return 0;
+    for (i = 0; i < PORT_CHAR_RESOURCE_COUNT; i++) {
+        const char *b, *e;
+        char path[PORT_CHAR_PATH_MAX];
+        long bytes;
+        Json value;
+        if (!field_span(rb, (size_t)(re - rb), sResourceKeys[i], &b, &e)) return 0;
+        value.p = b; value.end = e; value.depth = 0;
+        if (!string_value(&value, path, sizeof(path)) || value.p != value.end ||
+            !safe_relative_path(path) || !asset_is_declared(data, size, path) ||
+            !validate_asset(package_dir, path, &bytes)) return 0;
+    }
+    return 1;
+}
+
 static int load_package(const char *dir, const char *folder, CharPackage *pkg) {
     char manifest[1024], package_dir[1024], data[PORT_CHAR_MANIFEST_MAX + 1];
     char type[32];
@@ -353,7 +401,8 @@ static int load_package(const char *dir, const char *folder, CharPackage *pkg) {
         !read_string_field(data, got, "version", pkg->info.version, sizeof(pkg->info.version)) ||
         pkg->info.version[0] == '\0' ||
         !read_int_field(data, got, "base_character_id", &base) || base > 0xA0 ||
-        !read_assets(data, got, pkg, package_dir)) {
+        !read_assets(data, got, pkg, package_dir) ||
+        !validate_resource_roles(data, got, package_dir)) {
         return 0;
     }
     pkg->info.base_character_id = base;
@@ -414,6 +463,45 @@ static void scan_packages(void) {
                 candidate.info.name, candidate.info.base_character_id);
     }
     if (n > PORT_CHARACTER_MAX) fprintf(stderr, "bt3: characters: package scan limit reached\n");
+}
+
+
+/* Resolve one typed resource role. Both the role map and assets allow-list are checked. */
+int PortCharacters_ResolveResource(uint32_t runtime_id, PortCharacterResource role,
+                                   char *out, unsigned capacity) {
+    const PortCharacterInfo *info = PortCharacters_Find(runtime_id);
+    char manifest[1024], data[PORT_CHAR_MANIFEST_MAX + 1], relative[PORT_CHAR_PATH_MAX];
+    struct stat st;
+    FILE *fp;
+    size_t got;
+    const char *rb, *re, *b, *e;
+    Json value;
+    long ignored_size;
+
+    if (info == NULL || role < 0 || role >= PORT_CHAR_RESOURCE_COUNT ||
+        out == NULL || capacity == 0) return 0;
+    if (snprintf(manifest, sizeof(manifest), "%s/%s", info->directory,
+                 PORT_CHAR_MANIFEST) >= (int)sizeof(manifest)) return 0;
+    if (lstat(manifest, &st) != 0 || !S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ||
+        st.st_size <= 0 || st.st_size > PORT_CHAR_MANIFEST_MAX) return 0;
+    fp = fopen(manifest, "rb");
+    if (fp == NULL) return 0;
+    got = fread(data, 1, (size_t)st.st_size, fp);
+    fclose(fp);
+    if (got != (size_t)st.st_size) return 0;
+    data[got] = '\0';
+
+    if (!field_span(data, got, "resources", &rb, &re) ||
+        !field_span(rb, (size_t)(re - rb), sResourceKeys[role], &b, &e)) return 0;
+    value.p = b; value.end = e; value.depth = 0;
+    if (!string_value(&value, relative, sizeof(relative)) || value.p != value.end ||
+        !safe_relative_path(relative) || !asset_is_declared(data, got, relative) ||
+        !validate_asset(info->directory, relative, &ignored_size)) return 0;
+    if (snprintf(out, capacity, "%s/%s", info->directory, relative) >= (int)capacity) {
+        out[0] = '\0';
+        return 0;
+    }
+    return 1;
 }
 
 /* Resolve only files explicitly listed in a package's validated assets array.
