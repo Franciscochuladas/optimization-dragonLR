@@ -15,11 +15,24 @@ typedef struct PortCharacterInfo {
     char directory[512];
 } PortCharacterInfo;
 
-/* Metadata registry only. A returned package is not yet selectable or battle-loadable. */
+typedef enum PortCharacterResource {
+    PORT_CHAR_RESOURCE_PORTRAIT = 0,
+    PORT_CHAR_RESOURCE_MODEL,
+    PORT_CHAR_RESOURCE_ANIMATION_A,
+    PORT_CHAR_RESOURCE_ANIMATION_B,
+    PORT_CHAR_RESOURCE_VOICE,
+    PORT_CHAR_RESOURCE_SIDE_DATA,
+    PORT_CHAR_RESOURCE_COUNT
+} PortCharacterResource;
+
+/* Metadata registry and validated package resource descriptors. A package is not selectable yet. */
 void PortCharacters_Init(void);
 int PortCharacters_Count(void);
 const PortCharacterInfo *PortCharacters_Get(int index);
 const PortCharacterInfo *PortCharacters_Find(uint32_t runtime_id);
+/* Resolves a typed role from resources{} only if it is also listed in assets[] and revalidated. */
+int PortCharacters_ResolveResource(uint32_t runtime_id, PortCharacterResource role,
+                                   char *out, unsigned capacity);
 /* Returns a full path only for an asset declared by the package manifest and revalidated on access. */
 int PortCharacters_ResolveAsset(uint32_t runtime_id, const char *relative, char *out, unsigned capacity);
 
