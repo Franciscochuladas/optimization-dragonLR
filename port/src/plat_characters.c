@@ -492,6 +492,25 @@ static void scan_packages(void) {
 }
 
 
+/* Custom runtime IDs are namespaced with the high bit. The registry lookup is still
+   required: an arbitrary high-bit value is not a valid installed character. */
+int PortCharacters_IsCustomRuntimeId(uint32_t runtime_id) {
+    return (runtime_id & PORT_CHARACTER_ID_CUSTOM) != 0 &&
+           PortCharacters_Find(runtime_id) != NULL;
+}
+
+/* Gameplay tables are indexed by the stock base ID, while package resources remain
+   addressed by runtime_id. Keep the two identities separate at every call site. */
+int PortCharacters_GetBaseCharacterId(uint32_t runtime_id, int *base_character_id) {
+    const PortCharacterInfo *info;
+    if (base_character_id == NULL) return 0;
+    *base_character_id = -1;
+    info = PortCharacters_Find(runtime_id);
+    if (info == NULL || info->base_character_id < 0 || info->base_character_id > 0xA0) return 0;
+    *base_character_id = info->base_character_id;
+    return 1;
+}
+
 /* Resolve one typed resource role. Both the role map and assets allow-list are checked. */
 int PortCharacters_ResolveResource(uint32_t runtime_id, PortCharacterResource role,
                                    char *out, unsigned capacity) {
