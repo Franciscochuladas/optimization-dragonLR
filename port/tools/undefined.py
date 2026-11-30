@@ -20,7 +20,7 @@ MAC_FLAGS = ["-fno-vectorize", "-fno-slp-vectorize", "-Wno-error=return-mismatch
 MAC_IR = ["-Xclang", "-disable-llvm-passes"]  # the window pass sees the code as written ((u32)p is still a ptrtoint and a
 # trunc, not folded into a shift or a mask); macwin.run optimises after it
 MAC_LLC = [f"-mtriple={ANDROID_TRIPLE}" if ANDROID else "-mtriple=arm64-apple-macos11", "-mattr=-fp-armv8,-neon", "-relocation-model=pic"]
-ANDROID_CFLAGS = ["-fPIC", "-DBT3_ANDROID=1"] + ([f"-I{os.environ['BT3_SDL3']}/include"] if ANDROID and os.environ.get("BT3_SDL3") else [])
+ANDROID_CFLAGS = ["-fPIC", "-fsigned-char", "-DBT3_ANDROID=1"] + ([f"-I{os.environ['BT3_SDL3']}/include"] if ANDROID and os.environ.get("BT3_SDL3") else [])
 
 def variant(cmd):
     """The command for this build variant: clang for everything built with software float, 64-bit or Windows flags."""
