@@ -418,7 +418,10 @@ public class LauncherActivity extends Activity {
         if (section >= 1 && section <= 4) return sharedModsDirectory();
         if (section == 5) return stagesDirectory();
         if (section == 6) return songsDirectory();
-        if (section == 7) return new File(sharedModsDirectory(), "characters");
+        if (section == 7) {
+            File mods = sharedModsDirectory();
+            return mods == null ? null : new File(mods, "characters");
+        }
         return null;
     }
 
@@ -836,8 +839,9 @@ public class LauncherActivity extends Activity {
     }
 
     private void addCharacterPackages(LinearLayout content) {
-        File directory = new File(sharedModsDirectory(), "characters");
-        if (!directory.isDirectory()) {
+        File mods = sharedModsDirectory();
+        File directory = mods == null ? null : new File(mods, "characters");
+        if (directory == null || !directory.isDirectory()) {
             addSettingNote(content, "Todavía no hay paquetes de personajes instalados.");
             return;
         }
