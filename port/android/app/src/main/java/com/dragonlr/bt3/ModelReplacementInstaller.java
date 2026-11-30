@@ -16,7 +16,7 @@ import java.io.InputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 
-/** Installs one native PS2 BT3 character-model archive as an existing-file replacement. */
+/** Installs one native PS2 BT3 PAK as an existing character-model file replacement. */
 final class ModelReplacementInstaller {
     private static final long MODEL_BUFFER_CAPACITY = 0xCE000L;
     private static final int CHARACTER_MODEL_BASE = 0x590;
@@ -113,7 +113,7 @@ final class ModelReplacementInstaller {
                     }
                     output.getFD().sync();
                 }
-                validatePs2ModelAmb(temporary);
+                validatePs2Pak(temporary);
 
                 if (target.exists()) {
                     backup = new File(parent, target.getName() + ".backup-" + System.nanoTime());
@@ -142,22 +142,32 @@ final class ModelReplacementInstaller {
         }, "DragonLR-Model-Replacement").start();
     }
 
-    private static void validatePs2ModelAmb(File file) throws IOException {
-        if (!file.isFile() || file.length() < 32L) {
-            throw new IOException("El archivo está vacío o no contiene una cabecera #AMB completa.");
+    /*
+     * PS2 BT3 PAK outer layout: LE entry count at byte 0, followed by
+     * count+1 LE offsets at byte 4. The final offset must equal file length.
+     * Payloads are deliberately left opaque; this checks the container only.
+     */
+    private static void validatePs2Pak(File file) throws IOException {
+        if (!file.isFile() || file.length() < 8L) {
+            throw new IOException("El archivo está vacío o no contiene una tabla PAK completa.");
         }
         try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            byte[] magic = new byte[4];
-            input.readFully(magic);
-            if (magic[0] != '#' || magic[1] != 'A' || magic[2] != 'M' || magic[3] != 'B') {
-                throw new IOException("Formato incorrecto: se esperaba un contenedor PS2 #AMB.");
+            long entryCount = readLittleEndianU32(input, 0L);
+            long tableEnd = 4L + (entryCount + 1L) * 4L;
+            if (entryCount == 0L || entryCount > 65536L || tableEnd > file.length()) {
+                throw new IOException("La cantidad de entradas o la tabla de offsets PAK no es válida.");
             }
-            long entryCount = readLittleEndianU32(input, 0x10L);
-            long tableOffset = readLittleEndianU32(input, 0x14L);
-            long tableEnd = tableOffset + entryCount * 16L;
-            if (entryCount < 2L || entryCount > 64L || tableOffset < 32L
-                    || tableEnd < tableOffset || tableEnd > file.length()) {
-                throw new IOException("La tabla interna del #AMB no es válida o está incompleta.");
+
+            long previous = 0L;
+            for (long i = 0L; i <= entryCount; i++) {
+                long offset = readLittleEndianU32(input, 4L + i * 4L);
+                if (offset < tableEnd || offset > file.length() || (i != 0L && offset < previous)) {
+                    throw new IOException("El PAK contiene offsets fuera de rango o desordenados.");
+                }
+                previous = offset;
+            }
+            if (previous != file.length()) {
+                throw new IOException("El último offset PAK no coincide con el tamaño del archivo.");
             }
         }
     }
