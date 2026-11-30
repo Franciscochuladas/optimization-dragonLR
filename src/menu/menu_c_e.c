@@ -25,6 +25,7 @@ static s32 sPortModTab[CHARSEL_SIDES]; /* 0 = installed mods, 1 = native saved c
 static s32 sPortModBattleBlocked;
 static MTexRes *sPortModPortrait[CHARSEL_SIDES];
 static u32 sPortModPortraitId[CHARSEL_SIDES];
+static s32 sPortModPortraitValid[CHARSEL_SIDES];
 /* The port's stage-name overlay (port/src/gs/ui.cpp / gs_draw.c): the names of added stages are drawn by the
    port, over the picture, from its own stylized art. The menu only fills the name's rectangle and which image. */
 extern volatile int gUiNameX, gUiNameY, gUiNameW, gUiNameH;
@@ -721,6 +722,7 @@ void CharSel_Init(s32 section) {
     for (i = 0; i < CHARSEL_SIDES; i++) {
         sPortModPortrait[i] = NULL;
         sPortModPortraitId[i] = 0;
+        sPortModPortraitValid[i] = 0;
         sPortModIndex[i] = 0;
         sPortModTab[i] = sPortModCount > 0 ? 0 : 1;
         PortCharacterRuntime_Clear(i);
@@ -816,6 +818,7 @@ void CharSel_Term(void) {
             Heap_Free(sPortModPortrait[i]);
             sPortModPortrait[i] = NULL;
             sPortModPortraitId[i] = 0;
+            sPortModPortraitValid[i] = 0;
         }
     }
 #endif
@@ -862,11 +865,16 @@ static int CharSel_PortLoadModPortrait(s32 side) {
     if (info == NULL || !PortCharacters_IsCustomRuntimeId(info->runtime_id)) return 0;
 
     texture_slot = side == 0 ? 23u : 22u;
-    if (sPortModPortrait[side] != NULL && sPortModPortraitId[side] == info->runtime_id) {
-        res = sPortModPortrait[side];
-        gCharSel->tex[texture_slot] = MTEX(res, 0);
-        gCharSel->side[side]->flags |= CHARSEL_SIDE_FACE_READY;
-        return 1;
+    if (sPortModPortraitId[side] == info->runtime_id) {
+        if (sPortModPortraitValid[side] && sPortModPortrait[side] != NULL) {
+            res = sPortModPortrait[side];
+            gCharSel->tex[texture_slot] = MTEX(res, 0);
+            gCharSel->side[side]->flags |= CHARSEL_SIDE_FACE_READY;
+            return 1;
+        }
+        gCharSel->tex[texture_slot] = NULL;
+        gCharSel->side[side]->flags &= ~CHARSEL_SIDE_FACE_READY;
+        return 0;
     }
 
     if (sPortModPortrait[side] == NULL) {
@@ -879,7 +887,8 @@ static int CharSel_PortLoadModPortrait(s32 side) {
         decoded_size == 0 || decoded_size > 0x20800) {
         gCharSel->tex[texture_slot] = NULL;
         gCharSel->side[side]->flags &= ~CHARSEL_SIDE_FACE_READY;
-        sPortModPortraitId[side] = 0;
+        sPortModPortraitId[side] = info->runtime_id;
+        sPortModPortraitValid[side] = 0;
         return 0;
     }
 
@@ -887,6 +896,7 @@ static int CharSel_PortLoadModPortrait(s32 side) {
     Res_RelocateOffsets(&res, res, res);
     gCharSel->tex[texture_slot] = MTEX(res, 0);
     sPortModPortraitId[side] = info->runtime_id;
+    sPortModPortraitValid[side] = 1;
     gCharSel->faceAlpha[side] = 0.0f;
     gCharSel->side[side]->flags |= CHARSEL_SIDE_FACE_READY;
     return 1;
@@ -938,9 +948,7 @@ static void CharSel_PortDrawModOverlay(void) {
                 }
                 if (sPortModCount == 0) {
                     Font_PrintAsciiAt(x, y + 34, "NO INSTALLED FIGHTERS");
-                } else if (sPortModPortraitId[side] !=
-                           (PortCharacters_Get(sPortModIndex[side]) != NULL
-                                ? PortCharacters_Get(sPortModIndex[side])->runtime_id : 0)) {
+                } else if (!sPortModPortraitValid[side]) {
                     Font_PrintAsciiAt(x, y + 34, "PORTRAIT NOT AVAILABLE");
                 }
                 Font_PrintAsciiAt(x, y + 174, "UP/DOWN: BROWSE");
