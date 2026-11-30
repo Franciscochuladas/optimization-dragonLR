@@ -341,11 +341,11 @@ public class LauncherActivity extends Activity {
         } else if (section == 3) {
             addSettingNote(content, "Los modelos se reemplazan mediante los archivos e identificadores originales del juego. No existe una carpeta independiente para ellos.");
             addSettingNote(content, "Ruta compartida: gamedata/mods");
-            addExistingFiles(content, sharedModsDirectory(), true);
+            addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 4) {
             addSettingNote(content, "Las voces utilizan el mismo sistema de reemplazo por ruta e identificador que los demás archivos del juego.");
             addSettingNote(content, "Ruta compartida: gamedata/mods");
-            addExistingFiles(content, sharedModsDirectory(), true);
+            addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 5) {
             addSettingNote(content, "Escenarios añadidos por el sistema nativo. El motor reconoce archivos .unk y el manifiesto opcional maps.txt.");
             addSettingNote(content, "Ruta: stages");
@@ -668,8 +668,8 @@ public class LauncherActivity extends Activity {
             FileOutputStream output = atomic.startWrite();
             try {
                 OutputStreamWriter writer = new OutputStreamWriter(output, "UTF-8");
-                for (String line : lines) {
-                    writer.write(line);
+                for (String settingLine : lines) {
+                    writer.write(settingLine);
                     writer.write("\n");
                 }
                 writer.flush();
