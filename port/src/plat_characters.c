@@ -46,13 +46,6 @@ static void ws(Json *j) {
     }
 }
 
-static int hexval(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 /* Decodes a JSON string into a bounded UTF-8 byte buffer. Unicode escapes are rejected rather than
    incorrectly converting a surrogate pair or silently changing a package ID/path. */
 static int string_value(Json *j, char *out, size_t cap) {
@@ -226,13 +219,12 @@ static int safe_relative_path(const char *path) {
 }
 
 static int validate_asset(const char *package_dir, const char *relative, long *size_out) {
-    char path[PORT_CHAR_PATH_MAX + 512];
     char walk[PORT_CHAR_PATH_MAX + 512];
     struct stat st;
     const char *p;
     size_t n;
     if (!safe_relative_path(relative)) return 0;
-    if (snprintf(path, sizeof(path), "%s/%s", package_dir, relative) >= (int)sizeof(path)) return 0;
+    if (strlen(package_dir) + strlen(relative) + 2 >= sizeof(walk)) return 0;
     snprintf(walk, sizeof(walk), "%s", package_dir);
     p = relative;
     while (*p != '\0') {
