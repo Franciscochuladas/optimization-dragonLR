@@ -343,7 +343,7 @@ public class LauncherActivity extends Activity {
             addSettingNote(content, "Ruta: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 3) {
-            addSettingNote(content, "Formato aceptado: recursos de modelo en el formato binario nativo que espera cada ruta/ID de BT3 (por ejemplo, estructuras #AMO/#AMG). No se convierten OBJ/FBX automáticamente; deben conservar la estructura que espera el motor.");
+            addSettingNote(content, "Formato aceptado: archivo completo de modelo PS2 de BT3 en contenedor #AMB (little-endian). No se aceptan OBJ/FBX ni bloques internos #AMO0/#AMG/#AMT sueltos.");
             addSettingNote(content, "Ruta compartida: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 4) {
