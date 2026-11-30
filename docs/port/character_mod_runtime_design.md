@@ -254,3 +254,12 @@ No PS2 resource format is converted, no engine buffer is resized, and no custom 
 selectable or playable yet. The next integration requires carrying a custom runtime identity
 from a new menu cell into each battle side, then making the four loaders consume the typed
 resource resolver without changing stock-ID behavior.
+
+
+### Verified-format decoder added
+
+`port/src/plat_character_decode.c` adds a bounded decoder for the game's BPE container, with explicit input/output bounds, bounded expansion stack, exact output-size verification and malformed/truncated stream rejection. Portrait resources use the same BPE container consumed by the stock `Sprite_Unpack` path. `PortCharacterLoader_DecodePortrait` now stages the package portrait, decodes it into a caller-owned buffer (the known stock portrait destination is `0x20800` bytes), and releases the compressed staging buffer on both success and failure.
+
+A focused test fixture is provided in `port/tests/characters/test_character_decode.c`. It checks a valid literal BPE stream, output bytes/size, portrait output-capacity rejection and truncated-header rejection.
+
+**Scope remains deliberately limited:** this is a real decoder for the portrait's BPE wrapper, not a model/animation/voice decoder. The model and animation payloads contain engine-specific relocated structures, and the sound resource must be attached through a separate bank lifecycle. Passing their raw bytes to stock model or audio functions would not make them valid. The custom portrait decoder is now callable by the future menu adapter, but custom cells and in-game portrait rendering are not wired yet. No fighter should be advertised as playable until the menu hand-off and all battle resources are integrated.
