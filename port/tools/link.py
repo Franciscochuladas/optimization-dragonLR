@@ -80,7 +80,7 @@ def link_android(objs, extra):
     linker = [os.environ["BT3_LINKER"]] if os.environ.get("BT3_LINKER") else [llvm("clang++")] + ANDROID_TARGET
     sdl = os.environ.get("BT3_SDL3")
     cmd = linker + ["-shared", "-fuse-ld=lld", "-o", str(EXE)] + (["-x", "c", "-fPIC"] + extra + ["-x", "none"] if extra else []) + objs + ([f"-L{sdl}/lib"] if sdl else []) + \
-          ["-lSDL3", "-lm"] + (["-llog", "-landroid", "-static-libstdc++"] if "android" in " ".join(linker) else ["-lpthread"]) + \
+          ["-lSDL3", "-lm"] + (["-llog", "-landroid", "-lGLESv3", "-static-libstdc++"] if "android" in " ".join(linker) else ["-lpthread"]) + \
           ["-Wl,-Bsymbolic", f"-Wl,--version-script={ROOT / 'port/android/exports.map'}", "-Wl,--no-undefined", "-Wl,--error-limit=0",
            "-Wl,-z,max-page-size=16384", f"-Wl,-Map={EXE}.map"]
     argsfile = B / "link.rsp"
@@ -120,7 +120,8 @@ def main():
                       re.findall(r'^\s+"_(\w+)", referenced from', r.stderr, re.M) if MAC else  # (ld64; GNU ld)
                       re.findall(r"undefined reference to `(\w+)'", r.stderr)))
     if ANDROID:  # the libraries' own names are not the game's: a missing one is an error, not a stub
-        host = [s for s in need if s.startswith(("SDL_", "__"))]
+        # (OpenGL too: without -lGLESv3 the settings window's calls became stubs that ended the game under OpenGL)
+        host = [s for s in need if s.startswith(("SDL_", "__")) or re.match(r"(gl|egl)[A-Z]", s)]
         if host:
             print("not found in the libraries:", " ".join(host[:40]))
         need = [s for s in need if s not in host]
