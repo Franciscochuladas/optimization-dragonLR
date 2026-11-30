@@ -33,6 +33,8 @@ const PortCharacterInfo *PortCharacters_Find(uint32_t runtime_id);
 /* Resolves a typed role from resources{} only if it is also listed in assets[] and revalidated. */
 int PortCharacters_ResolveResource(uint32_t runtime_id, PortCharacterResource role,
                                    char *out, unsigned capacity);
+/* Maximum sector-rounded destination size used by the isolated package loaders. */
+unsigned PortCharacters_ResourceCapacity(PortCharacterResource role);
 /* Returns a full path only for an asset declared by the package manifest and revalidated on access. */
 int PortCharacters_ResolveAsset(uint32_t runtime_id, const char *relative, char *out, unsigned capacity);
 
