@@ -87,8 +87,9 @@ def validate(package: Path) -> tuple[list[str], dict]:
                 seen.add(asset)
             _safe_asset(root, asset, errors)
 
-    if data.get("package_type", "replacement") != "replacement":
-        errors.append("package_type must be 'replacement'; new selectable fighters are not runtime-supported yet")
+    package_type = data.get("package_type", "replacement")
+    if package_type not in ("replacement", "fighter"):
+        errors.append("package_type must be 'replacement' or 'fighter'")
     return errors, data
 
 
@@ -103,6 +104,8 @@ def main() -> int:
             print(" - " + error)
         return 1
     print("Character package: VALID (metadata and files only)")
+    if data.get("package_type", "replacement") == "fighter":
+        print(" Runtime registry: metadata discovery only; not selectable or battle-loadable yet.")
     print(" Name: %s" % data["name"])
     print(" ID: %s" % data["id"])
     print(" Base roster ID: 0x%02X" % data["base_character_id"])
