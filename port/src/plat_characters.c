@@ -31,7 +31,6 @@ typedef struct Json {
 
 typedef struct CharPackage {
     PortCharacterInfo info;
-    char assets[PORT_CHAR_MAX_ASSETS][PORT_CHAR_PATH_MAX];
     int asset_count;
 } CharPackage;
 
@@ -282,6 +281,7 @@ static int validate_asset(const char *package_dir, const char *relative, long *s
 static int read_assets(const char *data, size_t size, CharPackage *pkg, const char *dir) {
     const char *b, *e;
     Json j;
+    char seen[PORT_CHAR_MAX_ASSETS][PORT_CHAR_PATH_MAX];
     long total = 0;
     if (!field_span(data, size, "assets", &b, &e)) return 0;
     j.p = b; j.end = e; j.depth = 0;
@@ -293,10 +293,10 @@ static int read_assets(const char *data, size_t size, CharPackage *pkg, const ch
         long bytes;
         int i;
         if (pkg->asset_count >= PORT_CHAR_MAX_ASSETS || !string_value(&j, asset, sizeof(asset))) return 0;
-        for (i = 0; i < pkg->asset_count; i++) if (strcmp(pkg->assets[i], asset) == 0) return 0;
+        for (i = 0; i < pkg->asset_count; i++) if (strcmp(seen[i], asset) == 0) return 0;
         if (!validate_asset(dir, asset, &bytes) || total > PORT_CHAR_TOTAL_MAX - bytes) return 0;
         total += bytes;
-        snprintf(pkg->assets[pkg->asset_count++], sizeof(pkg->assets[0]), "%s", asset);
+        snprintf(seen[pkg->asset_count++], sizeof(seen[0]), "%s", asset);
         ws(&j);
         if (j.p < j.end && *j.p == ',') {
             j.p++; ws(&j);
