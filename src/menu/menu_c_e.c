@@ -864,7 +864,6 @@ static int CharSel_PortLoadModPortrait(s32 side) {
     texture_slot = side == 0 ? 23u : 22u;
     if (sPortModPortrait[side] != NULL && sPortModPortraitId[side] == info->runtime_id) {
         res = sPortModPortrait[side];
-        Res_RelocateOffsets(&res, res, res);
         gCharSel->tex[texture_slot] = MTEX(res, 0);
         gCharSel->side[side]->flags |= CHARSEL_SIDE_FACE_READY;
         return 1;
