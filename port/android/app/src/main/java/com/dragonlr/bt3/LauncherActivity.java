@@ -343,7 +343,7 @@ public class LauncherActivity extends Activity {
             addSettingNote(content, "Ruta: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 3) {
-            addSettingNote(content, "Formato aceptado: PAK nativo de BT3 para PS2 (tabla de offsets little-endian). No se aceptan OBJ/FBX ni bloques internos sueltos.");
+            addSettingNote(content, "Formato: recursos de modelos y skins en los formatos ya implementados por DragonLR; la asignación al personaje debe ser automática.");
             addSettingNote(content, "Ruta compartida: gamedata/mods");
             addExistingFiles(content, sharedModsDirectory(), section);
         } else if (section == 4) {
@@ -372,12 +372,9 @@ public class LauncherActivity extends Activity {
 
 
     private void addModImportActions(LinearLayout content, int section) {
-        // Los modelos se instalan como reemplazos de un recurso AFS concreto.
-        if (section == 3) {
-            addImportAction(content, "AÑADIR MODELO", () -> openModFilePicker(section));
-            addSettingNote(content, "Selecciona un único PAK de modelo de BT3 para PS2. Después indica el ID del personaje y el traje que sustituirá.");
-            addSettingNote(content, "El reemplazo se instala en la ruta AFS exacta y puede activarse, desactivarse o eliminarse desde esta lista.");
-        } else if (section == 7) {
+        // Ambas modalidades están disponibles en todas las categorías:
+        // archivos sueltos o una carpeta raíz con toda su estructura.
+        if (section == 7) {
             addImportAction(content, "AÑADIR PAQUETE (.PAK)", () -> openModFilePicker(section));
             addImportAction(content, "AÑADIR PAQUETE (CARPETA RAÍZ)", () -> openModFolderPicker(section));
             addSettingNote(content, "Se aceptan .pak basados en ZIP que contengan character.json y sus recursos, o la carpeta raíz del personaje.");
@@ -409,7 +406,7 @@ public class LauncherActivity extends Activity {
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         picker.addCategory(Intent.CATEGORY_OPENABLE);
         picker.setType("*/*");
-        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, section != 3);
+        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(picker, REQUEST_MOD_FILES);
     }
@@ -469,16 +466,6 @@ public class LauncherActivity extends Activity {
     }
 
     private void importSelectedModFiles(List<Uri> uris, int section) {
-        if (section == 3) {
-            File modelMods = modImportDirectory(section);
-            if (modelMods == null || uris == null || uris.size() != 1) {
-                Toast.makeText(this, "Selecciona un único modelo y comprueba la carpeta de mods.", Toast.LENGTH_LONG).show();
-                return;
-            }
-            ModelReplacementInstaller.prompt(this, uris.get(0), modelMods,
-                    () -> { if (menuScreen == 5) showModsPanel(3); });
-            return;
-        }
         File destination = modImportDirectory(section);
         if (destination == null) {
             Toast.makeText(this, "No se pudo determinar la carpeta de destino.", Toast.LENGTH_LONG).show();
