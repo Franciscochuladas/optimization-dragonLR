@@ -10,6 +10,7 @@ import android.content.res.ColorStateList;
 import android.content.pm.ActivityInfo;
 import android.database.Cursor;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -72,6 +73,9 @@ public class LauncherActivity extends Activity {
     private TextView extractionProgressLabel;
     private static final int REQUEST_IMPORT_ISO = 1401;
     private static final int REQUEST_SAVE_LOG = 1402;
+    private static final int REQUEST_MOD_FILES = 1403;
+    private static final int REQUEST_MOD_FOLDER = 1404;
+    private int pendingModSection = 0;
     private String pendingLogText = "";
     private static final String PREFS_LIBRARY = "dragonlr_iso_library";
     private static final String PREF_LIBRARY_JSON = "entries";
@@ -319,6 +323,8 @@ public class LauncherActivity extends Activity {
         content.addView(createPanelText(heading, 23, HIGHLIGHT_COLOR),
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
 
+        addModImportActions(content, section);
+
         if (section == 1) {
             addSettingNote(content, "Scripts Lua detectados en la carpeta que utiliza el motor. Su activación y configuración se realiza dentro del juego, en F1 > Mods.");
             addSettingNote(content, "Ruta: gamedata/mods");
@@ -349,6 +355,205 @@ public class LauncherActivity extends Activity {
         panelRoot.setTranslationX(dp(90));
         panelRoot.setAlpha(0f);
         panelRoot.animate().translationX(0f).alpha(1f).setDuration(TRANSITION_IN_DURATION).start();
+    }
+
+
+    private void addModImportActions(LinearLayout content, int section) {
+        addImportAction(content, "AÑADIR ARCHIVOS", () -> openModFilePicker(section));
+        addImportAction(content, "AÑADIR CARPETA COMPLETA", () -> openModFolderPicker(section));
+        if (section == 1) addSettingNote(content, "Para instalar un Mod Lua, selecciona la carpeta que contiene mod.lua. Importar solo el archivo .lua no instala el mod completo.");
+        else if (section >= 2 && section <= 4) addSettingNote(content, "Para conservar las rutas originales del mod, es preferible importar la carpeta completa.");
+    }
+
+    private void addImportAction(LinearLayout content, String label, Runnable action) {
+        TextView button = createPanelText(label, 13, HIGHLIGHT_COLOR);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(12), dp(10), dp(12), dp(10));
+        button.setBackground(panelBackground(Color.argb(190, 28, 31, 40), 7));
+        button.setFocusable(true);
+        button.setClickable(true);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(8);
+        content.addView(button, params);
+        button.setOnClickListener(v -> action.run());
+    }
+
+    private void openModFilePicker(int section) {
+        pendingModSection = section;
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("*/*");
+        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(picker, REQUEST_MOD_FILES);
+    }
+
+    private void openModFolderPicker(int section) {
+        pendingModSection = section;
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(picker, REQUEST_MOD_FOLDER);
+    }
+
+    private File modImportDirectory(int section) {
+        if (section >= 1 && section <= 4) return sharedModsDirectory();
+        if (section == 5) return stagesDirectory();
+        if (section == 6) return songsDirectory();
+        return null;
+    }
+
+    private String modSectionName(int section) {
+        switch (section) {
+            case 1: return "Mods Lua";
+            case 2: return "Texturas";
+            case 3: return "Modelos";
+            case 4: return "Voces";
+            case 5: return "Escenarios";
+            case 6: return "Músicas";
+            default: return "Mods";
+        }
+    }
+
+    private boolean isAllowedModFile(String name, int section) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        if (section == 1) return lower.endsWith(".lua");
+        if (section == 5) return lower.endsWith(".unk") || lower.equals("maps.txt");
+        if (section == 6) return isSupportedSong(lower);
+        return section >= 2 && section <= 4;
+    }
+
+    private File uniqueDestination(File directory, String name) throws java.io.IOException {
+        String safe = new File(name).getName();
+        if (safe.isEmpty() || safe.equals(".") || safe.equals("..")) throw new java.io.IOException("Nombre de archivo no válido.");
+        File candidate = new File(directory, safe);
+        if (!candidate.exists()) return candidate;
+        int dot = safe.lastIndexOf('.');
+        String base = dot > 0 ? safe.substring(0, dot) : safe;
+        String extension = dot > 0 ? safe.substring(dot) : "";
+        int suffix = 2;
+        do { candidate = new File(directory, base + " (" + suffix++ + ")" + extension); }
+        while (candidate.exists());
+        return candidate;
+    }
+
+    private void importSelectedModFiles(List<Uri> uris, int section) {
+        File destination = modImportDirectory(section);
+        if (destination == null) {
+            Toast.makeText(this, "No se pudo determinar la carpeta de destino.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "Importando " + modSectionName(section) + "...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int imported = 0;
+            String failure = null;
+            try {
+                if (!destination.exists() && !destination.mkdirs()) throw new java.io.IOException("No se pudo crear la carpeta de destino.");
+                for (Uri uri : uris) {
+                    String name = displayName(uri);
+                    if (!isAllowedModFile(name, section)) continue;
+                    File outputFile = uniqueDestination(destination, name);
+                    try (InputStream input = getContentResolver().openInputStream(uri);
+                         FileOutputStream output = new FileOutputStream(outputFile)) {
+                        if (input == null) throw new java.io.IOException("No se pudo leer " + name);
+                        byte[] buffer = new byte[65536];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                        output.getFD().sync();
+                    }
+                    imported++;
+                }
+            } catch (Exception error) {
+                failure = error.getMessage() == null ? "Error de lectura." : error.getMessage();
+            }
+            final int count = imported;
+            final String errorText = failure;
+            runOnUiThread(() -> {
+                if (count > 0) Toast.makeText(this, count + " archivo(s) importado(s).", Toast.LENGTH_LONG).show();
+                else Toast.makeText(this, errorText == null ? "No se encontraron archivos compatibles para esta sección." : "Error al importar: " + errorText, Toast.LENGTH_LONG).show();
+                if (menuScreen == 5) showModsPanel(section);
+            });
+        }, "DragonLR-Mod-File-Import").start();
+    }
+
+    private void importModFolder(Uri treeUri, int section) {
+        File destination = modImportDirectory(section);
+        if (destination == null) {
+            Toast.makeText(this, "No se pudo determinar la carpeta de destino.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "Importando carpeta de " + modSectionName(section) + "...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int[] imported = {0};
+            String failure = null;
+            try {
+                if (!destination.exists() && !destination.mkdirs()) throw new java.io.IOException("No se pudo crear la carpeta de destino.");
+                String rootId = DocumentsContract.getTreeDocumentId(treeUri);
+                Uri rootDocument = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId);
+                File target = uniqueDestination(destination, queryDocumentName(rootDocument));
+                if (!target.mkdirs()) throw new java.io.IOException("No se pudo crear la carpeta del mod.");
+                copySafDirectory(treeUri, rootId, target, section, 0, imported);
+                if (imported[0] == 0) {
+                    deleteRecursively(target);
+                    throw new java.io.IOException("La carpeta no contiene archivos compatibles para esta sección.");
+                }
+            } catch (Exception error) {
+                failure = error.getMessage() == null ? "Error al leer la carpeta." : error.getMessage();
+            }
+            final int count = imported[0];
+            final String errorText = failure;
+            runOnUiThread(() -> {
+                if (count > 0) Toast.makeText(this, count + " archivo(s) importado(s) desde la carpeta.", Toast.LENGTH_LONG).show();
+                else Toast.makeText(this, "No se pudo importar la carpeta: " + errorText, Toast.LENGTH_LONG).show();
+                if (menuScreen == 5) showModsPanel(section);
+            });
+        }, "DragonLR-Mod-Folder-Import").start();
+    }
+
+    private void copySafDirectory(Uri treeUri, String documentId, File destination,
+                                  int section, int depth, int[] imported) throws Exception {
+        if (depth > 20 || imported[0] >= 5000) throw new java.io.IOException("La carpeta supera el límite de seguridad de importación.");
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId);
+        try (Cursor cursor = getContentResolver().query(childrenUri,
+                new String[] { DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE }, null, null, null)) {
+            if (cursor == null) throw new java.io.IOException("No se pudo leer el contenido de la carpeta.");
+            while (cursor.moveToNext()) {
+                String childId = cursor.getString(0);
+                String name = cursor.getString(1);
+                String mime = cursor.getString(2);
+                if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) continue;
+                File child = new File(destination, new File(name).getName());
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (!child.exists() && !child.mkdirs()) throw new java.io.IOException("No se pudo crear " + name);
+                    copySafDirectory(treeUri, childId, child, section, depth + 1, imported);
+                } else if (isAllowedModFile(name, section)) {
+                    if (child.exists()) child = uniqueDestination(destination, name);
+                    Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
+                    try (InputStream input = getContentResolver().openInputStream(fileUri);
+                         FileOutputStream output = new FileOutputStream(child)) {
+                        if (input == null) throw new java.io.IOException("No se pudo leer " + name);
+                        byte[] buffer = new byte[65536];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                        output.getFD().sync();
+                    }
+                    imported[0]++;
+                }
+            }
+        }
+    }
+
+    private String queryDocumentName(Uri documentUri) {
+        try (Cursor cursor = getContentResolver().query(documentUri,
+                new String[] { DocumentsContract.Document.COLUMN_DISPLAY_NAME }, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.trim().isEmpty()) return new File(name).getName();
+            }
+        } catch (Exception ignored) { }
+        return "Mod importado";
     }
 
     private File stagesDirectory() {
@@ -1767,6 +1972,27 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if ((requestCode == REQUEST_MOD_FILES || requestCode == REQUEST_MOD_FOLDER)
+                && resultCode == RESULT_OK && data != null) {
+            Uri selected = data.getData();
+            if (selected == null) return;
+            try {
+                getContentResolver().takePersistableUriPermission(selected, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException ignored) { }
+            if (requestCode == REQUEST_MOD_FOLDER) {
+                importModFolder(selected, pendingModSection);
+            } else {
+                List<Uri> selectedFiles = new ArrayList<>();
+                if (data.getClipData() != null) {
+                    for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                        Uri item = data.getClipData().getItemAt(i).getUri();
+                        if (item != null) selectedFiles.add(item);
+                    }
+                } else selectedFiles.add(selected);
+                importSelectedModFiles(selectedFiles, pendingModSection);
+            }
+            return;
+        }
         if (requestCode == REQUEST_SAVE_LOG && resultCode == RESULT_OK && data != null && data.getData() != null) {
             try (java.io.OutputStream output = getContentResolver().openOutputStream(data.getData())) {
                 if (output != null) output.write(pendingLogText.getBytes("UTF-8"));
