@@ -11,6 +11,34 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 MAX_BASE_CHARACTER_ID = 0xA0
+FILE_SECTOR_SIZE = 2048
+RESOURCE_BUFFER_CAPACITY = {
+    "portrait": 0x16800,
+    "model": 0xCE000,
+    "animation_a": 0x160800,
+    "animation_b": 0xCE800,
+    "voice": 0x90800,
+    "side_data": 0x1000,
+}
+
+
+def _resource_fits(root: Path, value: str, role: str, errors: list[str]) -> None:
+    """Match the engine's sector-rounded transfer size to its fixed destination buffer."""
+    try:
+        resolved_root = root.resolve(strict=True)
+        resolved = (root / value).resolve(strict=True)
+        if os.path.commonpath((str(resolved_root), str(resolved))) != str(resolved_root):
+            errors.append("resources.%s escapes the package: %s" % (role, value))
+            return
+        size = resolved.stat().st_size
+    except (OSError, ValueError) as exc:
+        errors.append("cannot check resources.%s size: %s" % (role, exc))
+        return
+    transfer_size = ((size + FILE_SECTOR_SIZE - 1) // FILE_SECTOR_SIZE) * FILE_SECTOR_SIZE
+    capacity = RESOURCE_BUFFER_CAPACITY[role]
+    if size <= 0 or transfer_size > capacity:
+        errors.append("resources.%s exceeds the engine buffer (%d-byte file, %d-byte sector transfer, %d-byte capacity)" %
+                      (role, size, transfer_size, capacity))
 MANIFEST_NAME = "character.json"
 IDENT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 
@@ -103,6 +131,8 @@ def validate(package: Path) -> tuple[list[str], dict]:
                     errors.append("resources.%s must be a package-relative asset path" % role)
                 elif not isinstance(assets, list) or value not in assets:
                     errors.append("resources.%s must also be declared in assets" % role)
+                else:
+                    _resource_fits(root, value, role, errors)
 
     return errors, data
 
