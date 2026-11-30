@@ -247,6 +247,7 @@ public class LauncherActivity extends Activity {
         addMenuOption(currentMenuColumn, "Voces", true);
         addMenuOption(currentMenuColumn, "Escenarios", true);
         addMenuOption(currentMenuColumn, "Musicas", true);
+        addMenuOption(currentMenuColumn, "Personajes", true);
         TextView note = createPanelText("MODS\\n\\nLa sección Mods queda reservada para el futuro sistema de compatibilidad. Las funciones nativas están disponibles por separado.",
                 15, Color.LTGRAY);
         note.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
@@ -291,7 +292,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void showModsPanel(int section) {
-        if (menuScreen != 5 || currentMenuRoot == null || section < 1 || section > 6) return;
+        if (menuScreen != 5 || currentMenuRoot == null || section < 1 || section > 7) return;
         if (activeSidePanel != null) currentMenuRoot.removeView(activeSidePanel);
         activePanel = section;
         FrameLayout panelRoot = new FrameLayout(this);
@@ -323,7 +324,8 @@ public class LauncherActivity extends Activity {
             case 3: heading = "MODELOS"; break;
             case 4: heading = "VOCES"; break;
             case 5: heading = "ESCENARIOS"; break;
-            default: heading = "MÚSICAS"; break;
+            case 6: heading = "MÚSICAS"; break;
+            default: heading = "PERSONAJES"; break;
         }
         content.addView(createPanelText(heading, 23, HIGHLIGHT_COLOR),
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
@@ -350,10 +352,14 @@ public class LauncherActivity extends Activity {
             addSettingNote(content, "Escenarios añadidos por el sistema nativo. El motor reconoce archivos .unk y el manifiesto opcional maps.txt.");
             addSettingNote(content, "Ruta: stages");
             addStageFiles(content, stagesDirectory());
-        } else {
+        } else if (section == 6) {
             addSettingNote(content, "Canciones detectadas por el sistema nativo de música. Los archivos nuevos se incorporan al iniciar el juego.");
             addSettingNote(content, "Ruta: songs");
             addExistingFiles(content, songsDirectory(), section);
+        } else {
+            addSettingNote(content, "Cada personaje se importa como un paquete completo. Selecciona la carpeta raíz que contiene character.json; se conservarán sus subcarpetas y recursos.");
+            addSettingNote(content, "Ruta: gamedata/mods/characters");
+            addCharacterPackages(content);
         }
         currentMenuRoot.addView(panelRoot);
         activeSidePanel = panelRoot;
@@ -366,10 +372,15 @@ public class LauncherActivity extends Activity {
     private void addModImportActions(LinearLayout content, int section) {
         // Ambas modalidades están disponibles en todas las categorías:
         // archivos sueltos o una carpeta raíz con toda su estructura.
-        addImportAction(content, "AÑADIR ARCHIVO(S)", () -> openModFilePicker(section));
-        addImportAction(content, "AÑADIR CARPETA COMPLETA", () -> openModFolderPicker(section));
-        if (section == 1) addSettingNote(content, "Para un Mod Lua completo, selecciona la carpeta raíz que contiene mod.lua. También puedes añadir archivos .lua individuales.");
-        else addSettingNote(content, "Puedes importar archivos individuales o seleccionar la carpeta raíz del mod para conservar su estructura interna.");
+        if (section == 7) {
+            addImportAction(content, "AÑADIR PAQUETE (CARPETA RAÍZ)", () -> openModFolderPicker(section));
+            addSettingNote(content, "No selecciones los archivos internos por separado. Elige la carpeta raíz del personaje.");
+        } else {
+            addImportAction(content, "AÑADIR ARCHIVO(S)", () -> openModFilePicker(section));
+            addImportAction(content, "AÑADIR CARPETA COMPLETA", () -> openModFolderPicker(section));
+            if (section == 1) addSettingNote(content, "Para un Mod Lua completo, selecciona la carpeta raíz que contiene mod.lua. También puedes añadir archivos .lua individuales.");
+            else addSettingNote(content, "Puedes importar archivos individuales o seleccionar la carpeta raíz del mod para conservar su estructura interna.");
+        }
     }
 
     private void addImportAction(LinearLayout content, String label, Runnable action) {
@@ -407,6 +418,7 @@ public class LauncherActivity extends Activity {
         if (section >= 1 && section <= 4) return sharedModsDirectory();
         if (section == 5) return stagesDirectory();
         if (section == 6) return songsDirectory();
+        if (section == 7) return new File(sharedModsDirectory(), "characters");
         return null;
     }
 
@@ -418,6 +430,7 @@ public class LauncherActivity extends Activity {
             case 4: return "Voces";
             case 5: return "Escenarios";
             case 6: return "Músicas";
+            case 7: return "Personajes";
             default: return "Mods";
         }
     }
@@ -820,6 +833,31 @@ public class LauncherActivity extends Activity {
         }
         if (count == 0) addSettingNote(content, "Todavía no hay Mods Lua instalados.");
         else if (count >= 100) addSettingNote(content, "Se muestran los primeros 100 mods.");
+    }
+
+    private void addCharacterPackages(LinearLayout content) {
+        File directory = new File(sharedModsDirectory(), "characters");
+        if (!directory.isDirectory()) {
+            addSettingNote(content, "Todavía no hay paquetes de personajes instalados.");
+            return;
+        }
+        File[] entries = directory.listFiles();
+        if (entries == null) {
+            addSettingNote(content, "No se pudo leer la carpeta de personajes.");
+            return;
+        }
+        java.util.Arrays.sort(entries, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        int shown = 0;
+        for (File entry : entries) {
+            if (!entry.isDirectory() || entry.getName().startsWith(".")) continue;
+            File manifest = new File(entry, "character.json");
+            addSettingNote(content, entry.getName() + (manifest.isFile()
+                    ? " — manifiesto detectado; pendiente de validación nativa."
+                    : " — falta character.json."));
+            if (++shown >= 100) break;
+        }
+        if (shown == 0) addSettingNote(content, "No se encontraron carpetas de paquetes.");
+        else if (shown >= 100) addSettingNote(content, "Se muestran los primeros 100 paquetes.");
     }
 
     private void addStageFiles(LinearLayout content, File directory) {
@@ -1760,6 +1798,7 @@ public class LauncherActivity extends Activity {
             else if ("Voces".contentEquals(option.getText())) showModsPanel(4);
             else if ("Escenarios".contentEquals(option.getText())) showModsPanel(5);
             else if ("Musicas".contentEquals(option.getText())) showModsPanel(6);
+            else if ("Personajes".contentEquals(option.getText())) showModsPanel(7);
         } else if (menuScreen == 4) {
             if ("Pantalla".contentEquals(option.getText())) showSettingsPanel(1);
             else if ("Efectos".contentEquals(option.getText())) showSettingsPanel(2);
