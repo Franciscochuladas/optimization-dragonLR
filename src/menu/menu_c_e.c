@@ -1482,10 +1482,13 @@ void CharSel_Input(s32 *running) {
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_off_start");
                 if (gCharSel->players != 1) {
                     Flash_GotoLabel(&gCharSel->flash[2], "fl_in", 1);
+#ifdef PORT
                     if (PortCharacterRuntime_IsBound(1)) {
                         gCharSel->side[1]->state = CHARSEL_ST_PORT_MODS;
                         sPortModTab[1] = 0;
-                    } else if (gCharSel->side[1]->flags & CHARSEL_SIDE_FORMS) {
+                    } else
+#endif
+                    if (gCharSel->side[1]->flags & CHARSEL_SIDE_FORMS) {
                         CharSel_ClipGoto(2, 1, CHARSEL_CLIP_FORM_CHIP, "fl_on_start");
                         gCharSel->side[1]->state = CHARSEL_ST_FORM;
                     } else if (gCharSel->side[1]->flags & CHARSEL_SIDE_CUSTOM) {
@@ -1498,10 +1501,13 @@ void CharSel_Input(s32 *running) {
                 } else {
                     for (j = 0; j < CHARSEL_SIDES; j++) {
                         Flash_GotoLabel(&gCharSel->flash[1 + j], "fl_in", 1);
+#ifdef PORT
                         if (PortCharacterRuntime_IsBound(j)) {
                             gCharSel->side[j]->state = CHARSEL_ST_PORT_MODS;
                             sPortModTab[j] = 0;
-                        } else if (gCharSel->side[j]->flags & CHARSEL_SIDE_FORMS) {
+                        } else
+#endif
+                        if (gCharSel->side[j]->flags & CHARSEL_SIDE_FORMS) {
                             CharSel_ClipGoto(j + 1, j, CHARSEL_CLIP_FORM_CHIP, "fl_on_start");
                             gCharSel->side[j]->state = CHARSEL_ST_FORM;
                         } else if (gCharSel->side[j]->flags & CHARSEL_SIDE_CUSTOM) {
