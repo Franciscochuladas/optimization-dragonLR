@@ -440,7 +440,7 @@ int PortCharacters_ResolveAsset(uint32_t runtime_id, const char *relative, char 
     got = fread(data, 1, (size_t)st.st_size, fp);
     fclose(fp);
     if (got != (size_t)st.st_size) return 0;
-    data[got] = '\\0';
+    data[got] = '\0';
 
     if (!field_span(data, got, "assets", &b, &e)) return 0;
     j.p = b; j.end = e; j.depth = 0;
@@ -450,18 +450,18 @@ int PortCharacters_ResolveAsset(uint32_t runtime_id, const char *relative, char 
     while (j.p < j.end && *j.p != ']') {
         char asset[PORT_CHAR_PATH_MAX];
         if (!string_value(&j, asset, sizeof(asset))) return 0;
-        if (strcmp(asset, relative) == 0) {
-            found = 1;
-            break;
-        }
+        if (strcmp(asset, relative) == 0) found = 1;
         ws(&j);
         if (j.p < j.end && *j.p == ',') {
             j.p++; ws(&j);
+            if (j.p < j.end && *j.p == ']') return 0;
         } else break;
     }
-    if (!found || !validate_asset(info->directory, relative, &ignored_size)) return 0;
+    if (j.p >= j.end || *j.p++ != ']' || !found) return 0;
+    ws(&j);
+    if (j.p != j.end || !validate_asset(info->directory, relative, &ignored_size)) return 0;
     if (snprintf(out, capacity, "%s/%s", info->directory, relative) >= (int)capacity) {
-        out[0] = '\\0';
+        out[0] = '\0';
         return 0;
     }
     return 1;
