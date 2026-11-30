@@ -7,6 +7,8 @@
 #include "battle/col_c.h" /* FontStyle / FONT_ALIGN_* / FONT_SHADOW_*, for the names of added stages */
 #include "plat_stages.h"  /* the manifest of added stages: their ids, names and file aliases */
 #include "plat_songs.h"   /* the manifest of added songs (the music select) */
+#include "plat_characters.h"
+#include "plat_character_runtime.h"
 #include <stdio.h>
 #include <stdlib.h>
 /* include/battle/view_a.h holds these, but pulling it in clashes with menu_d.h (MsgWin_Init); the values are
@@ -17,6 +19,10 @@
 static s32 sPortStagesAdded; /* this stage select shows stages from outside the disc */
 static s32 sPortSongsAdded;  /* ... and its music list songs from outside the disc */
 static s32 sPortSongNameHidden, sPortStageNameHidden;
+static s32 sPortModCount;
+static s32 sPortModIndex[CHARSEL_SIDES];
+static s32 sPortModTab[CHARSEL_SIDES]; /* 0 = installed mods, 1 = native saved characters */
+static s32 sPortModBattleBlocked;
 /* The port's stage-name overlay (port/src/gs/ui.cpp / gs_draw.c): the names of added stages are drawn by the
    port, over the picture, from its own stylized art. The menu only fills the name's rectangle and which image. */
 extern volatile int gUiNameX, gUiNameY, gUiNameW, gUiNameH;
@@ -707,6 +713,15 @@ void CharSel_Init(s32 section) {
         }
     }
     gCharSel->faceState = CHARSEL_LOAD_IDLE;
+#ifdef PORT
+    sPortModCount = PortCharacters_Count();
+    sPortModBattleBlocked = 0;
+    for (i = 0; i < CHARSEL_SIDES; i++) {
+        sPortModIndex[i] = 0;
+        sPortModTab[i] = sPortModCount > 0 ? 0 : 1;
+        PortCharacterRuntime_Clear(i);
+    }
+#endif
     for (i = 0; i < CHARSEL_SIDES; i++) {
         if (!ChrGrid_IsSelectable(gCharSel->cells[i], gCharSel->side[i]->col + gCharSel->side[i]->row * 7)) {
             memset(gCharSel->side[i], 0, 0x30);
@@ -768,6 +783,10 @@ void CharSel_Term(void) {
     gUiNameIdx = -1; /* drop the port's name overlays */
     gUiSongIdx = -1;
 #endif
+    #ifdef PORT
+    PortCharacterRuntime_Clear(0);
+    PortCharacterRuntime_Clear(1);
+    #endif
     IconWin_Term();
     ItemHelp_Term();
     ItemPanel_Term(1);
@@ -812,6 +831,73 @@ void CharSel_Term(void) {
         gCharSel = NULL;
     }
 }
+
+#ifdef PORT
+#define CHARSEL_ST_PORT_MODS 10
+
+static void CharSel_PortDrawModOverlay(void) {
+    extern void Font_PrintAsciiAt(s32 x, s32 y, char *str);
+    extern FontStyle gFontStyle;
+    FontStyle saved = gFontStyle;
+    s32 side;
+
+    gFontStyle.align = FONT_ALIGN_LEFT;
+    gFontStyle.color = 0xFFFFFFFF;
+    gFontStyle.shadowMode = FONT_SHADOW_DROP;
+    gFontStyle.shadowColor = 0xC0000000;
+    gFontStyle.shadowDx = 1;
+    gFontStyle.shadowDy = 1;
+
+    for (side = 0; side < CHARSEL_SIDES; side++) {
+        s32 x = side ? 274 : 22;
+        s32 y = 214;
+        if (gCharSel->side[side]->state == CHARSEL_ST_PORT_MODS) {
+            char line[112];
+            s32 row;
+            if (sPortModTab[side] == 0) {
+                sprintf(line, "INSTALLED FIGHTERS (%d)", (int)sPortModCount);
+            } else {
+                sprintf(line, "SAVED CHARACTERS (%d)", (int)gCharSel->customCount[side]);
+            }
+            Font_PrintAsciiAt(x, y, line);
+            if (sPortModTab[side] == 0) {
+                s32 first = sPortModIndex[side] - 3;
+                if (first < 0) first = 0;
+                if (first > sPortModCount - 7) first = sPortModCount - 7;
+                if (first < 0) first = 0;
+                for (row = 0; row < 7 && first + row < sPortModCount; row++) {
+                    const PortCharacterInfo *info = PortCharacters_Get(first + row);
+                    if (info == NULL) continue;
+                    snprintf(line, sizeof(line), "%c %02d. %.78s",
+                             first + row == sPortModIndex[side] ? '>' : ' ',
+                             (int)(first + row + 1), info->name);
+                    Font_PrintAsciiAt(x, y + 22 + row * 20, line);
+                }
+                if (sPortModCount == 0) Font_PrintAsciiAt(x, y + 34, "NO INSTALLED FIGHTERS");
+                Font_PrintAsciiAt(x, y + 174, "UP/DOWN: BROWSE");
+                Font_PrintAsciiAt(x, y + 194, "A: SELECT  B: BACK");
+            } else {
+                Font_PrintAsciiAt(x, y + 34, "NATIVE SAVE LIST");
+                Font_PrintAsciiAt(x, y + 174, "A: OPEN SAVED LIST");
+                Font_PrintAsciiAt(x, y + 194, "B: BACK");
+            }
+            Font_PrintAsciiAt(x, y + 214, "LEFT/RIGHT: SWITCH LIST");
+        } else {
+            const PortCharacterInfo *info = PortCharacterRuntime_GetInfo(side);
+            if (info != NULL) {
+                char line[112];
+                snprintf(line, sizeof(line), "CUSTOM: %.90s", info->name);
+                Font_PrintAsciiAt(x, 414, line);
+            }
+        }
+    }
+    if (sPortModBattleBlocked) {
+        Font_PrintAsciiAt(92, 390, "CUSTOM FIGHTER BATTLE LOADING IS NOT CONNECTED");
+        Font_PrintAsciiAt(130, 412, "PRESS B TO RETURN TO CHARACTER SELECT");
+    }
+    gFontStyle = saved;
+}
+#endif
 
 /* Draws the screen: the stage picture cross fade, then the labels, texture rectangles and visibility of every
    clip of the five movies are set from the state, the movies are drawn, then the windows and the side panels. */
@@ -1211,6 +1297,9 @@ void CharSel_Draw(void) {
         Flash_Draw(&gCharSel->flash[i]);
     }
 #endif
+    #ifdef PORT
+    CharSel_PortDrawModOverlay();
+    #endif
     Font_FlushAll();
     IconWin_Draw();
     ItemPanel_Draw(0);
@@ -1360,6 +1449,13 @@ void CharSel_Input(s32 *running) {
                 CharSel_RequestStage();
                 Snd_PlaySe(2, 1);
             } else if (gPad[0].gamePressed & 0x200) {
+#ifdef PORT
+                if (PortCharacterRuntime_IsBound(0) || PortCharacterRuntime_IsBound(1)) {
+                    sPortModBattleBlocked = 1;
+                    Snd_PlaySe(1, 7);
+                } else
+#endif
+                {
                 gCharSel->stage->mask = 0;
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_ok");
                 if (gCharSel->stage->col == CHARSEL_STAGE_BGM_COL) {
@@ -1377,6 +1473,7 @@ void CharSel_Input(s32 *running) {
                     gCharSel->timer = 60;
                 }
                 Snd_PlaySe(1, 1);
+                }
             } else if (gPad[0].gamePressed & 0x400) {
                 gCharSel->stage->mask = 0;
                 gCharSel->flags ^= CHARSEL_STAGE_PHASE;
@@ -1385,7 +1482,10 @@ void CharSel_Input(s32 *running) {
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_off_start");
                 if (gCharSel->players != 1) {
                     Flash_GotoLabel(&gCharSel->flash[2], "fl_in", 1);
-                    if (gCharSel->side[1]->flags & CHARSEL_SIDE_FORMS) {
+                    if (PortCharacterRuntime_IsBound(1)) {
+                        gCharSel->side[1]->state = CHARSEL_ST_PORT_MODS;
+                        sPortModTab[1] = 0;
+                    } else if (gCharSel->side[1]->flags & CHARSEL_SIDE_FORMS) {
                         CharSel_ClipGoto(2, 1, CHARSEL_CLIP_FORM_CHIP, "fl_on_start");
                         gCharSel->side[1]->state = CHARSEL_ST_FORM;
                     } else if (gCharSel->side[1]->flags & CHARSEL_SIDE_CUSTOM) {
@@ -1398,7 +1498,10 @@ void CharSel_Input(s32 *running) {
                 } else {
                     for (j = 0; j < CHARSEL_SIDES; j++) {
                         Flash_GotoLabel(&gCharSel->flash[1 + j], "fl_in", 1);
-                        if (gCharSel->side[j]->flags & CHARSEL_SIDE_FORMS) {
+                        if (PortCharacterRuntime_IsBound(j)) {
+                            gCharSel->side[j]->state = CHARSEL_ST_PORT_MODS;
+                            sPortModTab[j] = 0;
+                        } else if (gCharSel->side[j]->flags & CHARSEL_SIDE_FORMS) {
                             CharSel_ClipGoto(j + 1, j, CHARSEL_CLIP_FORM_CHIP, "fl_on_start");
                             gCharSel->side[j]->state = CHARSEL_ST_FORM;
                         } else if (gCharSel->side[j]->flags & CHARSEL_SIDE_CUSTOM) {
@@ -1513,6 +1616,26 @@ void CharSel_Input(s32 *running) {
                     CS_SIDE->state = CHARSEL_ST_ITEMSET;
                     Snd_PlaySe(1, 1);
                 } else if (CS_CELL.id == MCHR_CUSTOM) {
+#ifdef PORT
+                    if (sPortModCount > 0 || gCharSel->customCount[CS_N] != 0) {
+                        s32 current;
+                        const PortCharacterInfo *bound = PortCharacterRuntime_GetInfo(CS_N);
+                        sPortModTab[CS_N] = sPortModCount > 0 ? 0 : 1;
+                        if (bound != NULL) {
+                            for (current = 0; current < sPortModCount; current++) {
+                                const PortCharacterInfo *candidate = PortCharacters_Get(current);
+                                if (candidate != NULL && candidate->runtime_id == bound->runtime_id) {
+                                    sPortModIndex[CS_N] = current;
+                                    break;
+                                }
+                            }
+                        }
+                        CS_SIDE->state = CHARSEL_ST_PORT_MODS;
+                        Snd_PlaySe(2, 0x29);
+                    } else {
+                        Snd_PlaySe(1, 7);
+                    }
+#else
                     if (gCharSel->customCount[CS_N] != 0) {
                         ChrGrid_FixCursor(gCharSel->custom[CS_N], &CS_SIDE->customCol, &CS_SIDE->customRow, 2);
                         CS_SIDE->flags |= CHARSEL_SIDE_CUSTOM;
@@ -1528,6 +1651,7 @@ void CharSel_Input(s32 *running) {
                     } else {
                         Snd_PlaySe(1, 7);
                     }
+#endif
                 } else if (CS_CELL.formCount != 0) {
                     CS_SIDE->flags |= CHARSEL_SIDE_FORMS;
                     if (!(CS_SIDE->form < CS_CELL.formCount)) {
@@ -1806,6 +1930,63 @@ void CharSel_Input(s32 *running) {
             }
             break;
 
+#ifdef PORT
+        case CHARSEL_ST_PORT_MODS:
+            if (gPad[i].gameRepeat & 1 || gPad[i].gameRepeat & 2) {
+                sPortModTab[CS_N] = 1 - sPortModTab[CS_N];
+                Snd_PlaySe(1, 0);
+            } else if (sPortModTab[CS_N] == 0 && (gPad[i].gameRepeat & 8)) {
+                if (sPortModCount > 0) {
+                    sPortModIndex[CS_N]--;
+                    if (sPortModIndex[CS_N] < 0) sPortModIndex[CS_N] = sPortModCount - 1;
+                }
+                Snd_PlaySe(2, 2);
+            } else if (sPortModTab[CS_N] == 0 && (gPad[i].gameRepeat & 4)) {
+                if (sPortModCount > 0) {
+                    sPortModIndex[CS_N]++;
+                    if (sPortModIndex[CS_N] >= sPortModCount) sPortModIndex[CS_N] = 0;
+                }
+                Snd_PlaySe(2, 1);
+            } else if (gPad[i].gamePressed & 0x200) {
+                if (sPortModTab[CS_N] == 0) {
+                    if (sPortModCount > 0 &&
+                        PortCharacterRuntime_BindIndex(CS_N, sPortModIndex[CS_N])) {
+                        CS_SIDE->state = CHARSEL_ST_DONE;
+                        sPortModBattleBlocked = 0;
+                        Snd_PlaySe(1, 1);
+                        if (gCharSel->players != 1 && gCharSel->turn == 0) {
+                            gCharSel->turn = 1;
+                            gCharSel->side[1]->state = CHARSEL_ST_GRID;
+                            CharSel_ClipGoto(2, 1, CHARSEL_CLIP_CHIP, "fl_on_start");
+                        }
+                    } else {
+                        Snd_PlaySe(1, 7);
+                    }
+                } else if (gCharSel->customCount[CS_N] != 0) {
+                    ChrGrid_FixCursor(gCharSel->custom[CS_N], &CS_SIDE->customCol,
+                                      &CS_SIDE->customRow, 2);
+                    CS_SIDE->flags |= CHARSEL_SIDE_CUSTOM;
+                    Flash_GotoLabel(CS_REEL, "fl_form", 1);
+                    CS_SIDE->mask = 1;
+                    CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_off_start");
+                    CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CUSTOM_CHIP, "fl_on_start");
+                    CharSel_SetCustomChips(CS_N);
+                    CS_SIDE->chara = CS_SIDE->chip[CS_SIDE->customCol];
+                    CharSel_RequestFace(CS_N);
+                    CS_SIDE->state = CHARSEL_ST_CUSTOM;
+                    Snd_PlaySe(2, 0x29);
+                } else {
+                    Snd_PlaySe(1, 7);
+                }
+            } else if (gPad[i].gamePressed & 0x400) {
+                PortCharacterRuntime_Clear(CS_N);
+                sPortModBattleBlocked = 0;
+                CS_SIDE->state = CHARSEL_ST_GRID;
+                Snd_PlaySe(1, 2);
+            }
+            break;
+#endif
+
         case CHARSEL_ST_CUSTOM:
             if (gPad[i].gameRepeat & 1) {
                 CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CUSTOM_CHIP, "fl_off_start");
@@ -1895,6 +2076,10 @@ void CharSel_Input(s32 *running) {
                 gCharSel->stage->state = CHARSEL_ST_STAGE;
                 gCharSel->faceMask = 1;
             } else if (gPad[i].gamePressed & 0x400) {
+#ifdef PORT
+                PortCharacterRuntime_Clear(CS_N);
+                sPortModBattleBlocked = 0;
+#endif
                 Flash_GotoLabel(CS_REEL, "fl_in", 1);
                 CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_on_start");
                 CharSel_SetRowChips(CS_N);
