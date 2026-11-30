@@ -14,6 +14,7 @@
 #include "port_host.h"
 #include "plat_stages.h"
 #include "plat_songs.h"
+#include "plat_characters.h"
 #include "port_addr.h"
 
 extern void Battle_ClearWork(void);
@@ -116,6 +117,7 @@ int __wrap_Progress_Main(int arg) {
     const char *path;
     PortStages_Init();
     PortSongs_Init();
+    PortCharacters_Init(); /* validates packages before game menus can inspect them */
     {
         extern void Port_VerifyStart(void); /* plat_verify.c: is the data the original disc's (in the background) */
         Port_VerifyStart();
