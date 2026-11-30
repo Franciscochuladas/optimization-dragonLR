@@ -1,8 +1,6 @@
 /*
  * Custom character package resource staging.
- *
- * Kept separate from the game's native loaders on purpose: this module never
- * changes stock file IDs, BtlRes requests, menu requests, or sound-bank state.
+ * The original game's native loaders remain unchanged.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +8,7 @@
 #include <sys/stat.h>
 
 #include "plat_character_loader.h"
+#include "plat_character_decode.h"
 
 #define PORT_CHARACTER_LOADER_SECTOR 2048u
 #define PORT_CHARACTER_LOADER_PATH_MAX 1024u
@@ -35,7 +34,6 @@ int PortCharacterLoader_Load(uint32_t runtime_id, PortCharacterResource role,
     fp = fopen(path, "rb");
     if (fp == NULL) return 0;
 
-    /* Check the opened object, not only the path previously validated by the registry. */
     if (fstat(fileno(fp), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
         (unsigned long)st.st_size > (unsigned long)capacity) {
         fclose(fp);
@@ -100,6 +98,24 @@ int PortCharacterLoader_LoadVoice(uint32_t id, PortCharacterResourceData *out) {
 
 int PortCharacterLoader_LoadSideData(uint32_t id, PortCharacterResourceData *out) {
     return PortCharacterLoader_Load(id, PORT_CHAR_RESOURCE_SIDE_DATA, out);
+}
+
+int PortCharacterLoader_DecodePortrait(uint32_t runtime_id, void *decoded,
+                                       size_t decoded_capacity, size_t *decoded_size) {
+    PortCharacterResourceData packed;
+    int ok;
+
+    if (decoded_size != NULL) *decoded_size = 0;
+    memset(&packed, 0, sizeof(packed));
+    if (decoded == NULL || decoded_capacity == 0 ||
+        !PortCharacterLoader_LoadPortrait(runtime_id, &packed)) {
+        return 0;
+    }
+
+    ok = PortCharacterDecoder_DecodePortrait(packed.bytes, packed.size, decoded,
+                                             decoded_capacity, decoded_size);
+    PortCharacterLoader_Release(&packed);
+    return ok;
 }
 
 void PortCharacterLoader_Release(PortCharacterResourceData *resource) {
