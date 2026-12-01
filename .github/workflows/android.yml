@@ -5,7 +5,7 @@ name: Android APK (BT3)
 on:
   workflow_dispatch:
   push:
-    branches: [bt3-android]
+    branches: [main]
 
 permissions:
   contents: read
@@ -83,17 +83,35 @@ jobs:
           persist-credentials: false
 
       - name: APK
+        shell: bash
         run: |
           export BT3_KEYSTORE="$GITHUB_WORKSPACE/private/bt3/signing.keystore"
           export BT3_KEYSTORE_PASSWORD="$(cat private/bt3/signing.password)"
-          gradle -p port/android assembleRelease --no-daemon
+
+          # Maven Central may temporarily return HTTP 429 to CI dependency requests.
+          # Reduce request concurrency and retry with backoff while reusing Gradle's cache.
+          for attempt in 1 2 3 4; do
+            echo "Android APK build attempt $attempt/4"
+            if gradle -p port/android assembleRelease --no-daemon --max-workers=2; then
+              exit 0
+            fi
+
+            if [ "$attempt" -eq 4 ]; then
+              echo "::error::Android APK build failed after 4 attempts."
+              exit 1
+            fi
+
+            delay=$((attempt * 30))
+            echo "Build failed; retrying in ${delay}s."
+            sleep "$delay"
+          done
 
       - name: Publish to the private repository
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           cp port/android/app/build/outputs/apk/release/app-release.apk "Tenkaichi3-android-$GITHUB_RUN_NUMBER.apk"
-          unzip -l "Tenkaichi3-android-$GITHUB_RUN_NUMBER.apk" | grep -E "lib/arm64-v8a/lib(main|bt3|SDL3)\.so|assets/bt3\.(dat|mem)"
+          unzip -l "Tenkaichi3-android-$GITHUB_RUN_NUMBER.apk" | grep -E "lib/arm64-v8a/lib(main|bt3|SDL3)\\.so|assets/bt3\\.(dat|mem)"
           gh release create "bt3-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" "Tenkaichi3-android-$GITHUB_RUN_NUMBER.apk" \
             --repo "$PRIVATE_REPO" --prerelease --title "Tenkaichi 3 Android $GITHUB_RUN_NUMBER" \
-            --notes "Built from $GITHUB_SHA (branch bt3-android). Not tested on a device."
+            --notes "Built from $GITHUB_SHA (branch main). Not tested on a device."
