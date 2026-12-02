@@ -755,7 +755,7 @@ static int vk_init(void) {
            was; in particular depth clamping stays ON whenever the GPU has it (sNoDepthClamp stays 0), because the
            menus' and the text's 2D pieces carry depth values the fixed depth clip would cut away. */
         SDL_PropertiesID props = SDL_CreateProperties();
-        fprintf(stderr, "bt3: Vulkan device creation failed (%s); trying without optional features\\n", SDL_GetError());
+        fprintf(stderr, "bt3: Vulkan device creation failed (%s); trying without optional features\n", SDL_GetError());
         if (props != 0) {
             SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
             SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
@@ -771,7 +771,7 @@ static int vk_init(void) {
             }
             SDL_DestroyProperties(props);
         }
-    }    }
+    }
 #else
     sDev = SDL_CreateGPUDevice(SHADER_FORMAT, getenv("BT3_GPU_DEBUG") != NULL, NULL);
 #endif
