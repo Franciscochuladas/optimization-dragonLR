@@ -555,6 +555,8 @@ static void blend_from_key(uint32_t bkey, SDL_GPUColorTargetBlendState *b) {
    bits 0..9 blend, 10..11 depth test, 12 depth write, 13..14 topology, 16..19 colour write mask,
    20..21 vertices: 0 GS vertices, 1 program 0, 2 program 4, 3 program 6, 23 gs.frag without its depth output,
    24 the flat-shadow stencil test, 25 gswb.frag, 26 the alpha byte left alone (aux_plan). */
+static int sNoDepthClamp; /* 1: the device was made without depth clamping (Android fallback only) */
+
 static int pipeline_create(uint32_t key, int remember) {
     int ztst = (int)((key >> 10) & 3), zwrite = (int)((key >> 12) & 1), topo = (int)((key >> 13) & 3), vu = (int)((key >> 20) & 3);
     int fx = (int)((key >> 22) & 1); /* a full-screen table pass (dclut.frag): no vertices, no depth attachment */
@@ -597,10 +599,7 @@ static int pipeline_create(uint32_t key, int remember) {
     ci.primitive_type = topo == 0 ? SDL_GPU_PRIMITIVETYPE_TRIANGLELIST : topo == 1 ? SDL_GPU_PRIMITIVETYPE_LINELIST : SDL_GPU_PRIMITIVETYPE_POINTLIST;
     ci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     ci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-#ifdef BT3_ANDROID
-    /* Android compatibility mode disables Vulkan depthClamp; clip the 0..1 GS depth range instead. */
-    ci.rasterizer_state.enable_depth_clip = true;
-#endif
+    ci.rasterizer_state.enable_depth_clip = sNoDepthClamp; /* false: clamp (as always); true only without the GPU feature */
     ci.depth_stencil_state.enable_depth_test = true;
     ci.depth_stencil_state.enable_depth_write = zwrite;
     ci.depth_stencil_state.compare_op = ztst == 0 ? SDL_GPU_COMPAREOP_NEVER : ztst == 1 ? SDL_GPU_COMPAREOP_ALWAYS :
@@ -749,26 +748,30 @@ static int vk_init(void) {
     if (Port_Setting("gpu_frame_log", 1) != 0) {
         SDL_SetHint("BT3_VULKAN_FRAME_LOG", "1");
     }
-    {
-        /* Android GPUs often omit optional Vulkan features that SDL enables by default.
-           The game shaders do not use clip-distance or indirect-first-instance, and
-           depth is kept inside 0..1 by the GS vertex transform. */
+    sDev = SDL_CreateGPUDevice(SHADER_FORMAT, getenv("BT3_GPU_DEBUG") != NULL, NULL);
+    if (sDev == NULL) {
+        /* Only when the normal device cannot be made (a GPU without one of the optional features SDL asks for):
+           make it again without the features the shaders do not use. Everything else about drawing is left as it
+           was; in particular depth clamping stays ON whenever the GPU has it (sNoDepthClamp stays 0), because the
+           menus' and the text's 2D pieces carry depth values the fixed depth clip would cut away. */
         SDL_PropertiesID props = SDL_CreateProperties();
-        if (props == 0) {
-            fprintf(stderr, "bt3: Vulkan properties creation failed: %s\n", SDL_GetError());
-            return 0;
+        fprintf(stderr, "bt3: Vulkan device creation failed (%s); trying without optional features\\n", SDL_GetError());
+        if (props != 0) {
+            SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, getenv("BT3_GPU_DEBUG") != NULL);
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+            sDev = SDL_CreateGPUDeviceWithProperties(props);
+            if (sDev == NULL) { /* last resort: no depth clamping either; depth is then clipped instead */
+                SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
+                sDev = SDL_CreateGPUDeviceWithProperties(props);
+                sNoDepthClamp = sDev != NULL;
+            }
+            SDL_DestroyProperties(props);
         }
-        SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
-        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
-        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, getenv("BT3_GPU_DEBUG") != NULL);
-        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VERBOSE_BOOLEAN, true);
-        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
-        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
-        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
-        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
-        sDev = SDL_CreateGPUDeviceWithProperties(props);
-        SDL_DestroyProperties(props);
-    }
+    }    }
 #else
     sDev = SDL_CreateGPUDevice(SHADER_FORMAT, getenv("BT3_GPU_DEBUG") != NULL, NULL);
 #endif
