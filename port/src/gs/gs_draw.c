@@ -287,7 +287,7 @@ static void fps_sample(void) {
         if (++sFpsSamples == 60) {
             double avgMs = (double)sFpsSumNs / 60.0 / 1e6;
             double fps = sFpsSumNs != 0 ? 60.0e9 / (double)sFpsSumNs : 0.0;
-            fprintf(stderr, "fps: frame %u: render %.1f FPS, frame avg %.2f ms, min %.2f ms, max %.2f ms (60 intervals)\\n",
+            fprintf(stderr, "fps: frame %u: render %.1f FPS, frame avg %.2f ms, min %.2f ms, max %.2f ms (60 intervals)\n",
                     gGsFrame, fps, avgMs, (double)sFpsMinNs / 1e6, (double)sFpsMaxNs / 1e6);
             sFpsSamples = 0;
             sFpsSumNs = sFpsMinNs = sFpsMaxNs = 0;
