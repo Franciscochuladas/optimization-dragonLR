@@ -1174,7 +1174,6 @@ static int sThreaded;
 static int sJob;            /* 0 none, 1 start the GPU back end, 2 run a list */
 static uint32_t sJobTadr;
 static int sJobTte, sInitResult;
-static int sJobMenu;        /* gPortMenuMode as it was when the list was handed over (the game's thread changes it while the list is drawn) */
 static int sStopping; /* the program is ending: the render thread leaves its loop (render_stop) */
 static int sListDone; /* the list being run has been drawn and its first picture shown (Smooth motion's others may follow) */
 static void run_chain(uint32_t tadr, int tte);
@@ -1342,15 +1341,6 @@ int Gs_RenderThreaded(void) {
     return sThreaded;
 }
 
-/* Whether the list being drawn is a menu's (gPortMenuMode). The render thread draws a list while the game's thread
-   goes on and clears gPortMenuMode when its Progress_Main returns, so what the renderer asks is the value the list
-   was handed over with; without the thread, or from the game's thread, the variable itself. (Read straight, some
-   pictures of a menu were drawn as a fight's, stretched: the menu changing between two shapes.) */
-int Gs_MenuModeDraw(void) {
-    extern int gPortMenuMode; /* headless.c */
-    return sThreaded && pthread_equal(pthread_self(), sThread) ? sJobMenu : gPortMenuMode;
-}
-
 int Gs_OnRenderThread(void) {
     return sThreaded && pthread_equal(pthread_self(), sThread);
 }
@@ -1369,10 +1359,6 @@ static void render_post(int job, uint32_t tadr, int tte) {
     sListDone = 0;
     sJobTadr = tadr;
     sJobTte = tte;
-    if (job == 2) {
-        extern int gPortMenuMode; /* headless.c */
-        sJobMenu = gPortMenuMode;
-    }
     pthread_cond_signal(&sWake);
     pthread_mutex_unlock(&sLock);
 }
