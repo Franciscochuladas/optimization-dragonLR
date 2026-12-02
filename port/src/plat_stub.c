@@ -662,6 +662,7 @@ void Port_MenusWideSet(int on) {
 float Port_MenuTextNarrow(void) {
     return Port_MenusWide() && Port_IsWide() ? 1333.333f / (float)Port_AspectMilli() : 1.0f;
 }
+extern int Gs_MenuModeDraw(void); /* gs/gs_core.c: the render thread's own copy of gPortMenuMode */
 int Port_PageAspectMilli(void) {
-    return gPortMenuMode && Port_Menus43() ? 1333 : Port_AspectMilli();
+    return Gs_MenuModeDraw() && Port_Menus43() ? 1333 : Port_AspectMilli();
 }
