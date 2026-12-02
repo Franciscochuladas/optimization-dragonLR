@@ -461,8 +461,18 @@ static int fx_measure(const GsDraw *d) {
 }
 static void fx_frame(void) {
     static const char *const names[4] = {"other buffers", "effects put back", "3D (vertex programs)", "sprites (GS vertices)"};
+    static int interval = -1;
+    const char *setting;
     int k;
-    if (getenv("BT3_FX_STAT") == NULL || ++sFx.frames < (unsigned)atoi(getenv("BT3_FX_STAT"))) {
+    if (interval < 0) {
+        setting = getenv("BT3_FX_STAT");
+#if defined(BT3_ANDROID)
+        interval = setting != NULL ? atoi(setting) : 60;
+#else
+        interval = setting != NULL ? atoi(setting) : 0;
+#endif
+    }
+    if (interval <= 0 || ++sFx.frames < (unsigned)interval) {
         return;
     }
     fprintf(stderr, "fx: frame %u, per frame over %u (scissor pixels in millions at this scale)\n", gGsFrame, sFx.frames);
