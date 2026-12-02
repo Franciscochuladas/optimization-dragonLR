@@ -273,8 +273,33 @@ static int menu_piece_moving(const Vtx *v, const Vtx *last, float x0, float x1, 
     return m->moved != 0 && gGsFrame - m->moved <= 1; /* (as soon as it stops it is cut: parked off the screen) */
 }
 
+/* Render cadence, sampled once per submitted game picture (not once per draw). */
+static uint64_t sFpsLastNs, sFpsSumNs, sFpsMinNs, sFpsMaxNs;
+static unsigned sFpsSamples;
+static void fps_sample(void) {
+#if defined(BT3_ANDROID)
+    uint64_t now = SDL_GetTicksNS();
+    if (sFpsLastNs != 0 && now > sFpsLastNs) {
+        uint64_t delta = now - sFpsLastNs;
+        if (sFpsSamples == 0 || delta < sFpsMinNs) sFpsMinNs = delta;
+        if (delta > sFpsMaxNs) sFpsMaxNs = delta;
+        sFpsSumNs += delta;
+        if (++sFpsSamples == 60) {
+            double avgMs = (double)sFpsSumNs / 60.0 / 1e6;
+            double fps = sFpsSumNs != 0 ? 60.0e9 / (double)sFpsSumNs : 0.0;
+            fprintf(stderr, "fps: frame %u: render %.1f FPS, frame avg %.2f ms, min %.2f ms, max %.2f ms (60 intervals)\\n",
+                    gGsFrame, fps, avgMs, (double)sFpsMinNs / 1e6, (double)sFpsMaxNs / 1e6);
+            sFpsSamples = 0;
+            sFpsSumNs = sFpsMinNs = sFpsMaxNs = 0;
+        }
+    }
+    sFpsLastNs = now;
+#endif
+}
+
 void GsGpu_ListStart(void) {
     sMenuFree = 0;
+    fps_sample();
     gDrawStartNs = SDL_GetTicksNS(); /* (gs_gpu.c's clock, where it is compared) */
     gDrawTexNs = gDrawPipeNs = gDrawUpBytes = gDrawImgNs = gDrawLookNs = gDrawVuNs = gDrawXferNs = 0;
     gDrawNewTex = gDrawImgMade = gDrawImgFreed = gDrawImgPooled = 0;
