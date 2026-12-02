@@ -175,7 +175,7 @@ static void battle_profile_finish_draw(uint64_t drawStart) {
     }
     fprintf(stderr,
             "battle-prof: frames=%u input=%.3fms chars_main=%.3fms scene=%.3fms hit=%.3fms "
-            "scene_post=%.3fms post_scene=%.3fms update_rest=%.3fms draw=%.3fms\\n",
+            "scene_post=%.3fms post_scene=%.3fms update_rest=%.3fms draw=%.3fms\n",
             sBattleProfileFrames,
             sBattleProfileNs[0] / 1e6, sBattleProfileNs[1] / 1e6,
             sBattleProfileNs[2] / 1e6, sBattleProfileNs[3] / 1e6,
