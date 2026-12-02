@@ -273,9 +273,13 @@ static int menu_piece_moving(const Vtx *v, const Vtx *last, float x0, float x1, 
     return m->moved != 0 && gGsFrame - m->moved <= 1; /* (as soon as it stops it is cut: parked off the screen) */
 }
 
-/* Render cadence, sampled once per submitted game picture (not once per draw). */
+/* Render cadence, sampled once per submitted game picture (not once per draw).
+   VU1 activity describes the immediately preceding completed Vulkan frame. */
+extern int GsGpu_LastFrameHadVu(void);
+extern unsigned GsGpu_LastFrameVuDraws(void);
+extern unsigned GsGpu_LastFrameVuIndices(void);
 static uint64_t sFpsLastNs, sFpsSumNs, sFpsMinNs, sFpsMaxNs;
-static unsigned sFpsSamples;
+static unsigned sFpsSamples, sFpsVuFrames, sFpsVuDraws, sFpsVuIndices;
 static void fps_sample(void) {
 #if defined(BT3_ANDROID)
     uint64_t now = SDL_GetTicksNS();
@@ -284,12 +288,18 @@ static void fps_sample(void) {
         if (sFpsSamples == 0 || delta < sFpsMinNs) sFpsMinNs = delta;
         if (delta > sFpsMaxNs) sFpsMaxNs = delta;
         sFpsSumNs += delta;
+        if (GsGpu_LastFrameHadVu()) sFpsVuFrames++;
+        sFpsVuDraws += GsGpu_LastFrameVuDraws();
+        sFpsVuIndices += GsGpu_LastFrameVuIndices();
         if (++sFpsSamples == 60) {
             double avgMs = (double)sFpsSumNs / 60.0 / 1e6;
             double fps = sFpsSumNs != 0 ? 60.0e9 / (double)sFpsSumNs : 0.0;
             fprintf(stderr, "fps: frame %u: render %.1f FPS, frame avg %.2f ms, min %.2f ms, max %.2f ms (60 intervals)\n",
                     gGsFrame, fps, avgMs, (double)sFpsMinNs / 1e6, (double)sFpsMaxNs / 1e6);
+            fprintf(stderr, "fps: VU1 activity: %u/60 frames, %.1f draws/frame, %.1f indices/frame\n",
+                    sFpsVuFrames, sFpsVuDraws / 60.0, sFpsVuIndices / 60.0);
             sFpsSamples = 0;
+            sFpsVuFrames = sFpsVuDraws = sFpsVuIndices = 0;
             sFpsSumNs = sFpsMinNs = sFpsMaxNs = 0;
         }
     }
