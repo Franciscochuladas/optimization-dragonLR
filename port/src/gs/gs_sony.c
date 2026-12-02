@@ -69,6 +69,12 @@ int sceGsPutDrawEnv(uint64_t *giftag) {
 
 int sceGsSwapDBuff(void *p, int id) {
     DBuff *db = p;
+    extern void Gs_RenderIdle(void); /* gs_core.c */
+    /* With the render thread the previous list can still be drawing here, and the renderer reads gGsMainFbp all the
+       time it draws (which buffer is the frame's own: the widescreen layout of the 2D, the picture shown). The
+       value for the next frame went in while the old one was drawn: some pictures of a menu came out in the
+       fight's stretched layout and others in the menu's, changing every few frames. So the thread finishes first. */
+    Gs_RenderIdle();
     /* the buffer this frame is drawn into: what the renderer shows when the frame is finished */
     gGsMainFbp = (int)(((id & 1) ? db->draw1.frame.v : db->draw0.frame.v) & 0x1FF);
     return sceGsPutDrawEnv((id & 1) ? db->giftag1 : db->giftag0);
