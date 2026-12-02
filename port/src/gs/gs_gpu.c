@@ -418,7 +418,25 @@ static void scale_changed(void) {
    flashes, rays, smoke, particles, the HUD). BT3_FX_SKIP=<bits>: those are left out
    (the picture is wrong: only for the time it takes). BT3_FX_STAT=<n>: every n frames, per kind and per buffer, the
    draws and the pixels of their scissors. */
-static struct { double px[4]; unsigned draws[4]; unsigned fbp[64]; double fpx[64]; unsigned fdraws[64]; int nf; unsigned frames; } sFx;
+/* Count VU1 independently of render-target classification: battle geometry can be
+   drawn into intermediate buffers as well as the main picture. */
+static struct {
+    double px[4];
+    unsigned draws[4];
+    unsigned fbp[64];
+    double fpx[64];
+    unsigned fdraws[64];
+    int nf;
+    unsigned frames;
+    unsigned vuDraws, vuIndices, vuFrames;
+    unsigned frameVuDraws, frameVuIndices;
+} sFx;
+static int sLastFrameHadVu;
+static unsigned sLastFrameVuDraws, sLastFrameVuIndices;
+int GsGpu_LastFrameHadVu(void) { return sLastFrameHadVu; }
+unsigned GsGpu_LastFrameVuDraws(void) { return sLastFrameVuDraws; }
+unsigned GsGpu_LastFrameVuIndices(void) { return sLastFrameVuIndices; }
+
 static int fx_kind(const GsDraw *d) {
     uint32_t fbp = gsTargets[d->target].fbp;
     if (fbp != 0x000 && fbp != 0x070) {
@@ -434,7 +452,16 @@ static int fx_measure(const GsDraw *d) {
     int k;
     if (skip < 0) {
         skip = getenv("BT3_FX_SKIP") != NULL ? atoi(getenv("BT3_FX_SKIP")) : 0;
+#if defined(BT3_ANDROID)
+        stat = getenv("BT3_FX_STAT") != NULL ? atoi(getenv("BT3_FX_STAT")) : 1;
+#else
         stat = getenv("BT3_FX_STAT") != NULL ? atoi(getenv("BT3_FX_STAT")) : 0;
+#endif
+    }
+    /* Per-frame VU1 activity is tracked even if detailed FX statistics are disabled. */
+    if (d->vu) {
+        sFx.frameVuDraws++;
+        sFx.frameVuIndices += d->count;
     }
     if (skip == 0 && stat == 0) {
         return 0;
@@ -472,10 +499,20 @@ static void fx_frame(void) {
         interval = setting != NULL ? atoi(setting) : 0;
 #endif
     }
+    /* Snapshot the just-completed frame before checking the reporting interval. */
+    sLastFrameVuDraws = sFx.frameVuDraws;
+    sLastFrameVuIndices = sFx.frameVuIndices;
+    sLastFrameHadVu = sLastFrameVuDraws != 0;
+    if (sLastFrameHadVu) sFx.vuFrames++;
+    sFx.vuDraws += sLastFrameVuDraws;
+    sFx.vuIndices += sLastFrameVuIndices;
+    sFx.frameVuDraws = sFx.frameVuIndices = 0;
     if (interval <= 0 || ++sFx.frames < (unsigned)interval) {
         return;
     }
     fprintf(stderr, "fx: frame %u, per frame over %u (scissor pixels in millions at this scale)\n", gGsFrame, sFx.frames);
+    fprintf(stderr, "fx:   VU1 geometry: %u active frames, %.1f draws/frame, %.1f indices/frame\n",
+            sFx.vuFrames, sFx.vuDraws / (double)sFx.frames, sFx.vuIndices / (double)sFx.frames);
     for (k = 0; k < 4; k++) {
         fprintf(stderr, "fx:   %-24s %7.1f draws %8.2f Mpx\n", names[k], sFx.draws[k] / (double)sFx.frames, sFx.px[k] / 1e6 / sFx.frames);
     }
