@@ -144,6 +144,9 @@ extern void BtlScript_Update(void);
 static int sBattleProfileEnabled = -1;
 static unsigned sBattleProfileFrames;
 static uint64_t sBattleProfileNs[7];
+static uint64_t sBattleProfileMaxNs[7];
+static uint64_t sBattleProfileDrawNs;
+static uint64_t sBattleProfileDrawMaxNs;
 
 static int battle_profile_on(void) {
     if (sBattleProfileEnabled < 0) {
@@ -160,7 +163,11 @@ static uint64_t battle_profile_now_ns(void) {
 
 static void battle_profile_mark(int slot, uint64_t *mark) {
     uint64_t now = battle_profile_now_ns();
-    sBattleProfileNs[slot] += now - *mark;
+    uint64_t elapsed = now - *mark;
+    sBattleProfileNs[slot] += elapsed;
+    if (elapsed > sBattleProfileMaxNs[slot]) {
+        sBattleProfileMaxNs[slot] = elapsed;
+    }
     *mark = now;
 }
 
@@ -170,17 +177,30 @@ static void battle_profile_finish_draw(uint64_t drawStart) {
         return;
     }
     drawNs = battle_profile_now_ns() - drawStart;
+    sBattleProfileDrawNs += drawNs;
+    if (drawNs > sBattleProfileDrawMaxNs) {
+        sBattleProfileDrawMaxNs = drawNs;
+    }
     if (++sBattleProfileFrames % 60 != 0) {
         return;
     }
     fprintf(stderr,
-            "battle-prof: frames=%u input=%.3fms chars_main=%.3fms scene=%.3fms hit=%.3fms "
-            "scene_post=%.3fms post_scene=%.3fms update_rest=%.3fms draw=%.3fms\n",
+            "battle-prof: frames=%u avg_ms[input=%.3f chars=%.3f scene=%.3f hit=%.3f scene_post=%.3f "
+            "post_scene=%.3f rest=%.3f draw=%.3f] max_ms[input=%.3f chars=%.3f scene=%.3f hit=%.3f "
+            "scene_post=%.3f post_scene=%.3f rest=%.3f draw=%.3f]\\n",
             sBattleProfileFrames,
-            sBattleProfileNs[0] / 1e6, sBattleProfileNs[1] / 1e6,
-            sBattleProfileNs[2] / 1e6, sBattleProfileNs[3] / 1e6,
-            sBattleProfileNs[4] / 1e6, sBattleProfileNs[5] / 1e6,
-            sBattleProfileNs[6] / 1e6, drawNs / 1e6);
+            sBattleProfileNs[0] / 60000000.0, sBattleProfileNs[1] / 60000000.0,
+            sBattleProfileNs[2] / 60000000.0, sBattleProfileNs[3] / 60000000.0,
+            sBattleProfileNs[4] / 60000000.0, sBattleProfileNs[5] / 60000000.0,
+            sBattleProfileNs[6] / 60000000.0, sBattleProfileDrawNs / 60000000.0,
+            sBattleProfileMaxNs[0] / 1e6, sBattleProfileMaxNs[1] / 1e6,
+            sBattleProfileMaxNs[2] / 1e6, sBattleProfileMaxNs[3] / 1e6,
+            sBattleProfileMaxNs[4] / 1e6, sBattleProfileMaxNs[5] / 1e6,
+            sBattleProfileMaxNs[6] / 1e6, sBattleProfileDrawMaxNs / 1e6);
+    memset(sBattleProfileNs, 0, sizeof(sBattleProfileNs));
+    memset(sBattleProfileMaxNs, 0, sizeof(sBattleProfileMaxNs));
+    sBattleProfileDrawNs = 0;
+    sBattleProfileDrawMaxNs = 0;
     fflush(stderr);
 }
 #endif
@@ -243,7 +263,6 @@ s32 Battle_Update(void) {
     uint64_t profileMark = 0;
     int profileOn = battle_profile_on();
     if (profileOn) {
-        memset(sBattleProfileNs, 0, sizeof(sBattleProfileNs));
         profileMark = battle_profile_now_ns();
     }
 #endif
