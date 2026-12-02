@@ -205,6 +205,7 @@ uint64_t gGpuTexNs, gGpuPipeNs, gGpuEndNs; /* time spent decoding textures, crea
 /* The same for the picture being drawn only, where it is drawn (the render thread's, or the game's): BT3_DRAW_LOG
    (gs_gpu.c, draw_log). From the start of its list (GsGpu_ListStart). */
 uint64_t gDrawStartNs, gDrawTexNs, gDrawPipeNs, gDrawUpBytes, gDrawImgNs, gDrawLookNs, gDrawVuNs, gDrawXferNs;
+static unsigned sVuProfileSample;
 unsigned gDrawNewTex, gDrawImgMade, gDrawImgFreed, gDrawImgPooled; /* (the last three counted in gs_gpu.c: graphics-chip images, uploads) */
 int gDrawLogged; /* the picture's line is written (Smooth motion's other pictures of the list are not) */
 
@@ -312,6 +313,7 @@ void GsGpu_ListStart(void) {
     fps_sample();
     gDrawStartNs = SDL_GetTicksNS(); /* (gs_gpu.c's clock, where it is compared) */
     gDrawTexNs = gDrawPipeNs = gDrawUpBytes = gDrawImgNs = gDrawLookNs = gDrawVuNs = gDrawXferNs = 0;
+    sVuProfileSample = 0;
     gDrawNewTex = gDrawImgMade = gDrawImgFreed = gDrawImgPooled = 0;
     gDrawLogged = 0;
 }
@@ -2197,7 +2199,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
    shaders/vu6.vert). Vertices: four quadwords each (position with an integer "no draw" flag in w, normal, colour
    as floats, a slot the original fills with s, t). A flagged vertex means: the triangle that ends here is not
    drawn (it only joins two real triangles of the strip). */
-void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *consts) {
+static void draw_vu6_impl(int ctx, const float *vertices, uint32_t count, const float *consts) {
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
@@ -2258,9 +2260,16 @@ void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *
     gsDraws[gsDrawCount++] = d;
 }
 
+void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *consts) {
+    int sample = (sVuProfileSample++ & 63u) == 0;
+    uint64_t start = sample ? gpu_now() : 0;
+    draw_vu6_impl(ctx, vertices, count, consts);
+    if (sample) { gDrawVuNs += (gpu_now() - start) * 64u; }
+}
+
 /* Vertex program 4 as a shader: one strip of stage geometry (see shaders/vu4.vert). Vertices: position, colour
    (0..255 floats), texture coordinates, 48 bytes; the screen matrix is VU memory 0..3. */
-void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *consts) {
+static void draw_vu4_impl(int ctx, const float *vertices, uint32_t count, const float *consts) {
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
@@ -2306,9 +2315,16 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
     gsDraws[gsDrawCount++] = d;
 }
 
+void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *consts) {
+    int sample = (sVuProfileSample++ & 63u) == 0;
+    uint64_t start = sample ? gpu_now() : 0;
+    draw_vu4_impl(ctx, vertices, count, consts);
+    if (sample) { gDrawVuNs += (gpu_now() - start) * 64u; }
+}
+
 /* Vertex program 0 as a shader: one strip of the fighters' models (see shaders/vu0.vert and gs_vu1.c). The strip
    becomes a triangle list of the program's own 48-byte vertices; the constants go into a uniform block. */
-void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, const float *consts) {
+static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t count, const float *consts) {
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
@@ -2403,6 +2419,13 @@ void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, co
         gsVuUni[gsVuUniCount++] = u;
         gsDraws[gsDrawCount++] = r;
     }
+}
+
+void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, const float *consts) {
+    int sample = (sVuProfileSample++ & 63u) == 0;
+    uint64_t start = sample ? gpu_now() : 0;
+    draw_vu0_impl(layer, ctx, vertices, count, consts);
+    if (sample) { gDrawVuNs += (gpu_now() - start) * 64u; }
 }
 
 /* The game uploaded pixels straight into a display buffer (a movie frame). Remembers the place in the frame's
