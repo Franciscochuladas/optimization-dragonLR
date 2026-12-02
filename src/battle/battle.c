@@ -4,6 +4,12 @@
 #include "sys/dma.h"
 #include "sys/job.h"
 #include "sys/pad.h"
+#ifdef PORT
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#endif
 
 /*
  * Battle scene top level, 0x12B570..0x12BD58. The frame order, the pause/restart/exit protocol and the
@@ -132,6 +138,53 @@ extern void BtlObj_UpdateVisibility(s32 view);
 extern void BtlObj_FinishVisibility(s32 split);
 extern void Gsc_Update(void);
 extern void BtlScript_Update(void);
+
+#ifdef PORT
+/* Optional CPU-side battle profiler. It only samples when BT3_BATTLE_PROFILE is set. */
+static int sBattleProfileEnabled = -1;
+static unsigned sBattleProfileFrames;
+static uint64_t sBattleProfileNs[7];
+
+static int battle_profile_on(void) {
+    if (sBattleProfileEnabled < 0) {
+        sBattleProfileEnabled = getenv("BT3_BATTLE_PROFILE") != NULL;
+    }
+    return sBattleProfileEnabled;
+}
+
+static uint64_t battle_profile_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static void battle_profile_mark(int slot, uint64_t *mark) {
+    uint64_t now = battle_profile_now_ns();
+    sBattleProfileNs[slot] += now - *mark;
+    *mark = now;
+}
+
+static void battle_profile_finish_draw(uint64_t drawStart) {
+    uint64_t drawNs;
+    if (!battle_profile_on() || drawStart == 0) {
+        return;
+    }
+    drawNs = battle_profile_now_ns() - drawStart;
+    if (++sBattleProfileFrames % 60 != 0) {
+        return;
+    }
+    fprintf(stderr,
+            "battle-prof: frames=%u input=%.3fms chars_main=%.3fms scene=%.3fms hit=%.3fms "
+            "scene_post=%.3fms post_scene=%.3fms update_rest=%.3fms draw=%.3fms\\n",
+            sBattleProfileFrames,
+            sBattleProfileNs[0] / 1e6, sBattleProfileNs[1] / 1e6,
+            sBattleProfileNs[2] / 1e6, sBattleProfileNs[3] / 1e6,
+            sBattleProfileNs[4] / 1e6, sBattleProfileNs[5] / 1e6,
+            sBattleProfileNs[6] / 1e6, drawNs / 1e6);
+    fflush(stderr);
+}
+#endif
+
 /* Puts every battle subsystem back to the start of a match (first start and rematch) and fades in over 1 s. */
 s32 Battle_Restart(void) {
     Snd_StopBankAndResume(0x3C);
@@ -186,13 +239,39 @@ s32 Battle_Term(void) {
 s32 Battle_Update(void) {
     s32 i;
     s32 singleView;
+#ifdef PORT
+    uint64_t profileMark = 0;
+    int profileOn = battle_profile_on();
+    if (profileOn) {
+        memset(sBattleProfileNs, 0, sizeof(sBattleProfileNs));
+        profileMark = battle_profile_now_ns();
+    }
+#endif
 
     BtlChars_UpdateInput();
+#ifdef PORT
+    if (profileOn) battle_profile_mark(0, &profileMark);
+#endif
     BtlChars_UpdateMain();
+#ifdef PORT
+    if (profileOn) battle_profile_mark(1, &profileMark);
+#endif
     BtlScene_Update();
+#ifdef PORT
+    if (profileOn) battle_profile_mark(2, &profileMark);
+#endif
     EftDet_Update();
+#ifdef PORT
+    if (profileOn) battle_profile_mark(3, &profileMark);
+#endif
     BtlScene_PostUpdate();
+#ifdef PORT
+    if (profileOn) battle_profile_mark(4, &profileMark);
+#endif
     BtlChars_PostScene();
+#ifdef PORT
+    if (profileOn) battle_profile_mark(5, &profileMark);
+#endif
     BtlScene_CheckStageChange();
     BtlLoad_PollCharaRequest();
     BtlLoad_PollObjectRequest();
@@ -216,6 +295,9 @@ s32 Battle_Update(void) {
         BtlObj_FinishVisibility(0);
     }
     BtlScene_SetSingleView(singleView);
+#ifdef PORT
+    if (profileOn) battle_profile_mark(6, &profileMark);
+#endif
     return singleView == 0;
 }
 
@@ -223,6 +305,9 @@ s32 Battle_Update(void) {
 s32 Battle_Draw(void) {
     s32 *prof = gBattleProf;
     s32 view = gBtlCamView;
+#ifdef PORT
+    uint64_t profileDrawStart = battle_profile_on() ? battle_profile_now_ns() : 0;
+#endif
 
     Dbg_ProfMark(prof);
     Gfx_MarkPass(1);
@@ -265,12 +350,18 @@ s32 Battle_Draw(void) {
     StgFx_DrawOverlay();
     Dbg_ProfColor(prof, 0x80FFFFFF);
     Gfx_MarkPass(0);
+#ifdef PORT
+    battle_profile_finish_draw(profileDrawStart);
+#endif
     return 0;
 }
 
 /* Draws the frame with two views: the stage pass and the fighter pass run once per view, the rest once. */
 s32 Battle_DrawSplit(void) {
     s32 i;
+#ifdef PORT
+    uint64_t profileDrawStart = battle_profile_on() ? battle_profile_now_ns() : 0;
+#endif
 
     Dbg_ProfMark(gBattleProf);
     Gfx_MarkPass(1);
@@ -321,6 +412,9 @@ s32 Battle_DrawSplit(void) {
     StgFx_DrawOverlay();
     Dbg_ProfColor(gBattleProf, 0x80FFFFFF);
     Gfx_MarkPass(0);
+#ifdef PORT
+    battle_profile_finish_draw(profileDrawStart);
+#endif
     return 0;
 }
 
