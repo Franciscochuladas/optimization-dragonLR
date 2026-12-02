@@ -2276,7 +2276,7 @@ static void draw_vu4_impl(int ctx, const float *vertices, uint32_t count, const 
     Vu0Uniform u;
     GsDraw d, *last;
     float us, vs;
-    uint32_t i, k;
+    uint32_t i, *idx;
 
     if (count < 3 || gsVuVertCount + count > MAX_VU_VERTS || gsVuIdxCount + (count - 2) * 3 > MAX_VU_IDX || gsDrawCount == MAX_DRAWS ||
         gsVuUniCount == MAX_VU_UNIFORMS) {
@@ -2294,11 +2294,13 @@ static void draw_vu4_impl(int ctx, const float *vertices, uint32_t count, const 
     if (depth_frac()) { u.misc[2] = -u.misc[2]; }
     d.vu = 2;
     d.first = gsVuIdxCount;
+    idx = gsVuIdx + d.first;
     for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
-        for (k = 0; k < 3; k++) {
-            gsVuIdx[gsVuIdxCount++] = gsVuVertCount + i + k;
-        }
+        *idx++ = gsVuVertCount + i;
+        *idx++ = gsVuVertCount + i + 1;
+        *idx++ = gsVuVertCount + i + 2;
     }
+    gsVuIdxCount = (uint32_t)(idx - gsVuIdx);
     d.count = gsVuIdxCount - d.first;
     memcpy(&gsVuVerts[gsVuVertCount * 12], vertices, count * 48);
     gsVuVertCount += count;
@@ -2331,7 +2333,7 @@ static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t co
     Vu0Uniform u;
     GsDraw d, *last;
     float us, vs;
-    uint32_t i, k;
+    uint32_t i, *idx;
 
     if (count < 3 || gsVuVertCount + count > MAX_VU_VERTS || gsVuIdxCount + (count - 2) * 3 > MAX_VU_IDX || gsDrawCount == MAX_DRAWS ||
         gsVuUniCount == MAX_VU_UNIFORMS) {
@@ -2365,6 +2367,7 @@ static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t co
     u.light2[0] = consts[41]; u.light2[1] = consts[45]; u.light2[2] = consts[49]; u.light2[3] = consts[53];
     d.vu = 1;
     d.first = gsVuIdxCount;
+    idx = gsVuIdx + d.first;
     for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
         if (layer == 4) { /* debris: a flagged vertex does not complete a triangle */
             uint32_t flag;
@@ -2373,10 +2376,11 @@ static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t co
                 continue;
             }
         }
-        for (k = 0; k < 3; k++) {
-            gsVuIdx[gsVuIdxCount++] = gsVuVertCount + i + k;
-        }
+        *idx++ = gsVuVertCount + i;
+        *idx++ = gsVuVertCount + i + 1;
+        *idx++ = gsVuVertCount + i + 2;
     }
+    gsVuIdxCount = (uint32_t)(idx - gsVuIdx);
     d.count = gsVuIdxCount - d.first;
     memcpy(&gsVuVerts[gsVuVertCount * 12], vertices, count * 48);
     gsVuVertCount += count;
