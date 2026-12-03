@@ -287,6 +287,27 @@ public class LauncherActivity extends Activity {
         File root = getExternalFilesDir(null);
         return root == null ? null : new File(new File(root, "gamedata"), "mods");
     }
+    private boolean copyBundledAssetTree(String assetPath, File destination) throws Exception {
+        String[] children = getAssets().list(assetPath);
+        if (children != null && children.length > 0) {
+            if (!destination.isDirectory() && !destination.mkdirs()) return false;
+            for (String child : children) {
+                if (!copyBundledAssetTree(assetPath + "/" + child, new File(destination, child))) return false;
+            }
+            return true;
+        }
+        File parent = destination.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return false;
+        try (InputStream input = getAssets().open(assetPath);
+             FileOutputStream output = new FileOutputStream(destination, false)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.flush();
+        }
+        return destination.isFile() && destination.length() > 0;
+    }
+
     private boolean installBundledExtraModule(boolean force) {
         File mods = sharedModsDirectory();
         if (mods == null) return false;
@@ -294,18 +315,22 @@ public class LauncherActivity extends Activity {
         File target = new File(targetDir, "mod.lua");
         File disabledTarget = new File(targetDir, "mod.lua.disabled");
         File outputTarget = disabledTarget.isFile() && !target.isFile() ? disabledTarget : target;
-        if (outputTarget.isFile() && !force) return true;
         if (!targetDir.isDirectory() && !targetDir.mkdirs()) {
             Toast.makeText(this, "No se pudo crear la carpeta Extra.", Toast.LENGTH_LONG).show();
             return false;
         }
-        try (InputStream input = getAssets().open("Extra/DragonEnvironment/mod.lua");
-             FileOutputStream output = new FileOutputStream(outputTarget, false)) {
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-            output.flush();
-            return target.isFile() && target.length() > 0;
+        try {
+            if (!outputTarget.isFile() || force) {
+                if (!copyBundledAssetTree("Extra/DragonEnvironment/mod.lua", outputTarget)) return false;
+            }
+            File effectsDir = new File(targetDir, "Effects");
+            if (!copyBundledAssetTree("Extra/DragonEnvironment/Effects", effectsDir)) {
+                Toast.makeText(this, "No se pudieron instalar los sonidos de Dragon Environment.", Toast.LENGTH_LONG).show();
+                return false;
+            }
+            return (target.isFile() || disabledTarget.isFile())
+                    && new File(effectsDir, "mixkit-forest-rain-loop-1225.wav").isFile()
+                    && new File(effectsDir, "Tunder-Rain.mp3").isFile();
         } catch (Exception error) {
             Toast.makeText(this, "No se pudo instalar Dragon Environment: " + error.getMessage(),
                     Toast.LENGTH_LONG).show();
