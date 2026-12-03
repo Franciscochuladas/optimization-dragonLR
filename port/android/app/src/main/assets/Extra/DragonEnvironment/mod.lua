@@ -325,11 +325,13 @@ local function update_weather_audio(now, in_battle, weather_name)
         audio_state.next_thunder = nil
 
         if weather_name == "rain" then
-            if not bt3.audio("rain", "Effects/mixkit-forest-rain-loop-1225.wav", true, 1.0) then
+            -- Keep ambience well below the game's BGM and dialogue/effects.
+            if not bt3.audio("rain", "Effects/mixkit-forest-rain-loop-1225.wav", true, 0.10) then
                 log("could not start rain ambience")
             end
         elseif weather_name == "storm" then
-            if not bt3.audio("storm", "Effects/Tunder-Rain.mp3", true, 0.5) then
+            -- Storm bed stays subtle so the original game soundtrack remains prominent.
+            if not bt3.audio("storm", "Effects/Tunder-Rain.mp3", true, 0.14) then
                 log("could not start storm ambience")
             end
             if type(now) == "number" then
@@ -342,7 +344,7 @@ local function update_weather_audio(now, in_battle, weather_name)
         and audio_state.next_thunder ~= nil and now >= audio_state.next_thunder then
         local index = math.random(1, #THUNDER_FILES)
         local id = "thunder" .. tostring(math.random(1, 3))
-        if not bt3.audio(id, THUNDER_FILES[index], false, 0.85) then
+        if not bt3.audio(id, THUNDER_FILES[index], false, 0.22) then
             log("could not play thunder effect")
         end
         audio_state.next_thunder = now + 9.0 + math.random() * 10.0
