@@ -243,8 +243,10 @@ static void environment_particles_append(void) {
     EnvParticleView views[ENV_PARTICLE_VIEWS];
     GsDraw particleDraws[ENV_PARTICLE_VIEWS];
     GsDraw glassDraws[ENV_PARTICLE_VIEWS];
+    GsDraw puddleDraws[ENV_PARTICLE_VIEWS];
     Vu0Uniform particleUniforms[ENV_PARTICLE_VIEWS];
     Vu0Uniform glassUniforms[ENV_PARTICLE_VIEWS];
+    Vu0Uniform puddleUniforms[ENV_PARTICLE_VIEWS];
     uint64_t now = SDL_GetTicksNS();
     float dt;
     int particleCount, viewCount = 0, i, j, lastWorld = -1, insertAt;
@@ -344,10 +346,12 @@ static void environment_particles_append(void) {
     }
     if (viewCount == 0 || lastWorld < 0) return;
 
-    verticesPerView = (uint32_t)particleCount * 6u + (isSnow ? 0u : ENV_GLASS_DROP_COUNT * 6u);
+    /* Four stylized wet patches plus four narrow highlight streaks. These are deliberately
+       screen-space fake reflections: no scene copy, extra render target or second scene pass. */
+    verticesPerView = (uint32_t)particleCount * 6u + (isSnow ? 0u : (ENV_GLASS_DROP_COUNT + 8u) * 6u);
     indicesPerView = verticesPerView;
     {
-        uint32_t extraDraws = (uint32_t)viewCount * (isSnow ? 1u : 2u);
+        uint32_t extraDraws = (uint32_t)viewCount * (isSnow ? 1u : 3u);
         if (gsDrawCount + extraDraws > MAX_DRAWS ||
             gsVuUniCount + extraDraws > MAX_VU_UNIFORMS ||
             gsVuVertCount + verticesPerView * (uint32_t)viewCount > MAX_VU_VERTS ||
@@ -438,13 +442,57 @@ static void environment_particles_append(void) {
             if (glassDraws[i].pipeline < 0) return;
             memcpy(glassDraws[i].scissor, views[i].scissor, sizeof(glassDraws[i].scissor));
             glassUniforms[i] = *u;
+
+            {
+                static const float puddles[4][5] = {
+                    {0.18f, 0.77f, 0.15f, 0.026f, -0.08f},
+                    {0.48f, 0.86f, 0.20f, 0.032f,  0.04f},
+                    {0.76f, 0.74f, 0.13f, 0.022f,  0.07f},
+                    {0.88f, 0.91f, 0.10f, 0.018f, -0.03f}
+                };
+                uint32_t firstPuddleIndex = gsVuIdxCount;
+                int p;
+                for (p = 0; p < 4; p++) {
+                    float cx = (float)x0 + puddles[p][0] * (float)width;
+                    float cy = (float)y0 + puddles[p][1] * (float)height;
+                    float pw = puddles[p][2] * (float)width;
+                    float ph = puddles[p][3] * (float)height;
+                    float skew = puddles[p][4] * pw;
+                    float *v = &gsVuVerts[(size_t)gsVuVertCount * 12];
+                    /* Dark, cool translucent water body with a slightly irregular silhouette. */
+                    env_particle_quad(inv, u, v, cx - pw * 0.5f, cy - ph * 0.5f,
+                                      cx + pw * 0.5f, cy + ph * 0.5f, 0.995f,
+                                      92.0f, 112.0f, 126.0f, 15.0f);
+                    for (j = 0; j < 6; j++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + (uint32_t)j;
+                    gsVuVertCount += 6;
+                    /* Broken silver-blue streaks imitate the stage lights reflected by shallow water. */
+                    v = &gsVuVerts[(size_t)gsVuVertCount * 12];
+                    env_particle_quad(inv, u, v, cx - pw * 0.31f + skew, cy - ph * 0.10f,
+                                      cx + pw * 0.18f + skew, cy + ph * 0.04f, 0.994f,
+                                      194.0f, 211.0f, 220.0f, 25.0f);
+                    for (j = 0; j < 6; j++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + (uint32_t)j;
+                    gsVuVertCount += 6;
+                }
+                memset(&puddleDraws[i], 0, sizeof(puddleDraws[i]));
+                puddleDraws[i].vu = 2;
+                puddleDraws[i].uniform = (int)gsVuUniCount + viewCount * 2 + i;
+                puddleDraws[i].first = firstPuddleIndex;
+                puddleDraws[i].count = gsVuIdxCount - firstPuddleIndex;
+                puddleDraws[i].target = views[i].target;
+                puddleDraws[i].tex = gsWhite;
+                puddleDraws[i].sampler = 0;
+                puddleDraws[i].pipeline = sBackend->pipeGet(69u | (1u << 10) | (15u << 16) | (2u << 20) | (1u << 23));
+                if (puddleDraws[i].pipeline < 0) return;
+                memcpy(puddleDraws[i].scissor, views[i].scissor, sizeof(puddleDraws[i].scissor));
+                puddleUniforms[i] = *u;
+            }
         }
     }
 
     insertAt = lastWorld + 1;
     if (insertAt < 0 || insertAt > (int)gsDrawCount) return;
     {
-        uint32_t extraDraws = (uint32_t)viewCount * (isSnow ? 1u : 2u);
+        uint32_t extraDraws = (uint32_t)viewCount * (isSnow ? 1u : 3u);
         memmove(&gsDraws[insertAt + extraDraws], &gsDraws[insertAt],
                 (gsDrawCount - (uint32_t)insertAt) * sizeof(GsDraw));
         for (i = 0; i < viewCount; i++) {
@@ -459,6 +507,12 @@ static void environment_particles_append(void) {
                 gsDraws[insertAt + viewCount + i] = glassDraws[i];
                 gsTargets[glassDraws[i].target].draws++;
                 gsTargets[glassDraws[i].target].gen = gGsPageGen[gsTargets[glassDraws[i].target].fbp & 511];
+            }
+            for (i = 0; i < viewCount; i++) {
+                gsVuUni[gsVuUniCount++] = puddleUniforms[i];
+                gsDraws[insertAt + viewCount * 2 + i] = puddleDraws[i];
+                gsTargets[puddleDraws[i].target].draws++;
+                gsTargets[puddleDraws[i].target].gen = gGsPageGen[gsTargets[puddleDraws[i].target].fbp & 511];
             }
         }
         gsDrawCount += extraDraws;
