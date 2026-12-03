@@ -123,6 +123,9 @@ static GsBackend *sBackend;
 typedef struct EnvParticle {
     float x, y, depth, phase;
 } EnvParticle;
+typedef struct EnvGlassDrop {
+    float x, y, speed, width, phase;
+} EnvGlassDrop;
 typedef struct EnvParticleView {
     int target;
     int scissor[4];
@@ -131,6 +134,9 @@ typedef struct EnvParticleView {
     float inverse[16];
 } EnvParticleView;
 static EnvParticle sEnvParticles[ENV_PARTICLE_MAX];
+#define ENV_GLASS_DROP_COUNT 10
+static EnvGlassDrop sEnvGlassDrops[ENV_GLASS_DROP_COUNT];
+static int sEnvGlassDropsReady;
 static int sEnvParticlesReady;
 static uint64_t sEnvParticlesLastNs;
 static uint32_t sEnvParticleRandom = 0x6D2B79F5u;
@@ -216,11 +222,29 @@ static void env_particle_quad(const float inverse[16], const Vu0Uniform *u, floa
     }
 }
 
+static void env_glass_drop_quad(const float inverse[16], const Vu0Uniform *u, float *vertices,
+                                float cx, float cy, float width, float height, float depth,
+                                float red, float green, float blue, float alpha) {
+    const float xy[6][2] = {
+        {cx, cy - height * 0.5f}, {cx - width * 0.5f, cy}, {cx + width * 0.5f, cy},
+        {cx - width * 0.5f, cy}, {cx, cy + height * 0.5f}, {cx + width * 0.5f, cy}
+    };
+    int i;
+    for (i = 0; i < 6; i++) {
+        if (!env_particle_vertex(inverse, u, xy[i][0], xy[i][1], depth, red, green, blue, alpha,
+                                 vertices + i * 12)) {
+            memset(vertices + i * 12, 0, 12 * sizeof(float));
+        }
+    }
+}
+
 static void environment_particles_append(void) {
     PortEnvironmentState env;
     EnvParticleView views[ENV_PARTICLE_VIEWS];
     GsDraw particleDraws[ENV_PARTICLE_VIEWS];
+    GsDraw glassDraws[ENV_PARTICLE_VIEWS];
     Vu0Uniform particleUniforms[ENV_PARTICLE_VIEWS];
+    Vu0Uniform glassUniforms[ENV_PARTICLE_VIEWS];
     uint64_t now = SDL_GetTicksNS();
     float dt;
     int particleCount, viewCount = 0, i, j, lastWorld = -1, insertAt;
@@ -246,6 +270,31 @@ static void environment_particles_append(void) {
     else dt = (float)(now - sEnvParticlesLastNs) / 1000000000.0f;
     sEnvParticlesLastNs = now;
     if (dt > 0.05f) dt = 0.05f;
+    if (!isSnow) {
+        int p;
+        if (!sEnvGlassDropsReady) {
+            for (p = 0; p < ENV_GLASS_DROP_COUNT; p++) {
+                sEnvGlassDrops[p].x = 0.04f + env_particle_random() * 0.92f;
+                sEnvGlassDrops[p].y = env_particle_random();
+                sEnvGlassDrops[p].speed = 0.035f + env_particle_random() * 0.075f;
+                sEnvGlassDrops[p].width = 2.0f + env_particle_random() * 2.4f;
+                sEnvGlassDrops[p].phase = env_particle_random() * 6.2831853f;
+            }
+            sEnvGlassDropsReady = 1;
+        }
+        for (p = 0; p < ENV_GLASS_DROP_COUNT; p++) {
+            EnvGlassDrop *drop = &sEnvGlassDrops[p];
+            drop->y += dt * drop->speed * (0.65f + env.weather_intensity * 0.7f);
+            drop->x += dt * env.wind[0] * 0.008f;
+            if (drop->y > 1.04f || drop->x < -0.02f || drop->x > 1.02f) {
+                drop->x = 0.03f + env_particle_random() * 0.94f;
+                drop->y = -0.04f - env_particle_random() * 0.35f;
+                drop->speed = 0.035f + env_particle_random() * 0.075f;
+                drop->width = 2.0f + env_particle_random() * 2.4f;
+                drop->phase = env_particle_random() * 6.2831853f;
+            }
+        }
+    }
     if (!sEnvParticlesReady) {
         for (i = 0; i < ENV_PARTICLE_MAX; i++) {
             sEnvParticles[i].x = env_particle_random();
@@ -295,7 +344,7 @@ static void environment_particles_append(void) {
     }
     if (viewCount == 0 || lastWorld < 0) return;
 
-    verticesPerView = (uint32_t)particleCount * 6u;
+    verticesPerView = (uint32_t)particleCount * 6u + (isSnow ? 0u : ENV_GLASS_DROP_COUNT * 6u);
     indicesPerView = verticesPerView;
     if (gsDrawCount + (uint32_t)viewCount > MAX_DRAWS ||
         gsVuUniCount + (uint32_t)viewCount > MAX_VU_UNIFORMS ||
@@ -357,19 +406,60 @@ static void environment_particles_append(void) {
             particleUniforms[i] = *u;
             (void)firstVertex;
         }
+        if (!isSnow) {
+            uint32_t firstIndex = gsVuIdxCount;
+            int p;
+            for (p = 0; p < ENV_GLASS_DROP_COUNT; p++) {
+                const EnvGlassDrop *drop = &sEnvGlassDrops[p];
+                float px = (float)x0 + drop->x * (float)width;
+                float py = (float)y0 + drop->y * (float)height;
+                float pulse = 0.82f + 0.18f * sinf(drop->phase + (float)(now / 1000000000.0) * 0.7f);
+                float dropHeight = drop->width * (2.2f + drop->speed * 8.0f);
+                float *v = &gsVuVerts[(size_t)gsVuVertCount * 12];
+                env_glass_drop_quad(inv, u, v, px, py, drop->width, dropHeight, 0.995f,
+                                    224.0f, 232.0f, 238.0f, 42.0f * pulse);
+                for (j = 0; j < 6; j++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + (uint32_t)j;
+                gsVuVertCount += 6;
+            }
+            memset(&glassDraws[i], 0, sizeof(glassDraws[i]));
+            glassDraws[i].vu = 2;
+            glassDraws[i].uniform = (int)gsVuUniCount + viewCount + i;
+            glassDraws[i].first = firstIndex;
+            glassDraws[i].count = gsVuIdxCount - firstIndex;
+            glassDraws[i].target = views[i].target;
+            glassDraws[i].tex = gsWhite;
+            glassDraws[i].sampler = 0;
+            /* Depth mode 1 is always: these sparse drops sit on the camera glass,
+               independently of the scene depth buffer. */
+            glassDraws[i].pipeline = sBackend->pipeGet(69u | (1u << 10) | (15u << 16) | (2u << 20) | (1u << 23));
+            if (glassDraws[i].pipeline < 0) return;
+            memcpy(glassDraws[i].scissor, views[i].scissor, sizeof(glassDraws[i].scissor));
+            glassUniforms[i] = *u;
+        }
     }
 
     insertAt = lastWorld + 1;
     if (insertAt < 0 || insertAt > (int)gsDrawCount) return;
-    memmove(&gsDraws[insertAt + viewCount], &gsDraws[insertAt],
-            (gsDrawCount - (uint32_t)insertAt) * sizeof(GsDraw));
-    for (i = 0; i < viewCount; i++) {
-        gsVuUni[gsVuUniCount++] = particleUniforms[i];
-        gsDraws[insertAt + i] = particleDraws[i];
-        gsTargets[particleDraws[i].target].draws++;
-        gsTargets[particleDraws[i].target].gen = gGsPageGen[gsTargets[particleDraws[i].target].fbp & 511];
+    {
+        uint32_t extraDraws = (uint32_t)viewCount * (isSnow ? 1u : 2u);
+        memmove(&gsDraws[insertAt + extraDraws], &gsDraws[insertAt],
+                (gsDrawCount - (uint32_t)insertAt) * sizeof(GsDraw));
+        for (i = 0; i < viewCount; i++) {
+            gsVuUni[gsVuUniCount++] = particleUniforms[i];
+            gsDraws[insertAt + i] = particleDraws[i];
+            gsTargets[particleDraws[i].target].draws++;
+            gsTargets[particleDraws[i].target].gen = gGsPageGen[gsTargets[particleDraws[i].target].fbp & 511];
+        }
+        if (!isSnow) {
+            for (i = 0; i < viewCount; i++) {
+                gsVuUni[gsVuUniCount++] = glassUniforms[i];
+                gsDraws[insertAt + viewCount + i] = glassDraws[i];
+                gsTargets[glassDraws[i].target].draws++;
+                gsTargets[glassDraws[i].target].gen = gGsPageGen[gsTargets[glassDraws[i].target].fbp & 511];
+            }
+        }
+        gsDrawCount += extraDraws;
     }
-    gsDrawCount += (uint32_t)viewCount;
 }
 
 
