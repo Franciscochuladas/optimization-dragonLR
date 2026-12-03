@@ -297,6 +297,58 @@ local previous_battle = false
 local started = false
 local publish_failed = false
 
+local audio_state = { weather = nil, next_thunder = nil }
+local THUNDER_FILES = {
+    "Effects/mixkit-big-thunder-rumble-1297.wav",
+    "Effects/mixkit-distant-thunder-storm-explosion-1292.wav",
+    "Effects/mixkit-mid-strength-single-thunder-1298.wav",
+}
+
+local function update_weather_audio(now, in_battle, weather_name)
+    local enabled = setting("weather_audio", true) == true
+    if not in_battle or not enabled then
+        if audio_state.weather ~= nil then
+            bt3.audio_stop()
+            audio_state.weather = nil
+            audio_state.next_thunder = nil
+        end
+        return
+    end
+
+    if weather_name ~= audio_state.weather then
+        bt3.audio_stop("rain")
+        bt3.audio_stop("storm")
+        bt3.audio_stop("thunder1")
+        bt3.audio_stop("thunder2")
+        bt3.audio_stop("thunder3")
+        audio_state.weather = weather_name
+        audio_state.next_thunder = nil
+
+        if weather_name == "rain" then
+            if not bt3.audio("rain", "Effects/mixkit-forest-rain-loop-1225.wav", true, 1.0) then
+                log("could not start rain ambience")
+            end
+        elseif weather_name == "storm" then
+            if not bt3.audio("storm", "Effects/Tunder-Rain.mp3", true, 0.5) then
+                log("could not start storm ambience")
+            end
+            if type(now) == "number" then
+                audio_state.next_thunder = now + 8.0 + math.random() * 8.0
+            end
+        end
+    end
+
+    if weather_name == "storm" and type(now) == "number"
+        and audio_state.next_thunder ~= nil and now >= audio_state.next_thunder then
+        local index = math.random(1, #THUNDER_FILES)
+        local id = "thunder" .. tostring(math.random(1, 3))
+        if not bt3.audio(id, THUNDER_FILES[index], false, 0.85) then
+            log("could not play thunder effect")
+        end
+        audio_state.next_thunder = now + 9.0 + math.random() * 10.0
+    end
+end
+
 local function update_lightning(state, now, weather_name)
     if not CONFIG.lightning.enabled
         or not setting("lightning_enabled", true)
@@ -339,7 +391,7 @@ return {
     name = "Dragon Environment",
     version = "0.3.2",
     author = "DragonLR community",
-    description = "Battle-only day/night lighting, directional sunlight, depth fog, weather particles and storm flashes.",
+    description = "Battle-only day/night lighting, dynamic weather, rain and storm ambience, random thunder, particles and lightning."
 
     settings = {
         { id = "freeze_environment", label = "Freeze time and weather", type = "toggle", default = false,
@@ -354,6 +406,8 @@ return {
           tip = "Choose the weather independently from the time. Used in Manual mode." },
         { id = "day_night", label = "3D day/night lighting", type = "toggle", default = true },
         { id = "weather_enabled", label = "Weather fog response", type = "toggle", default = true },
+        { id = "weather_audio", label = "Rain and storm audio", type = "toggle", default = true,
+          tip = "Rain ambience loops in rain; storm ambience and random thunder play only during storms." },
         { id = "lightning_enabled", label = "Storm lightning flashes", type = "toggle", default = true },
         { id = "rain_particles", label = "3D rain particles", type = "toggle", default = true,
           tip = "Rain streaks in the stage. Disable independently from glass effects." },
@@ -424,6 +478,7 @@ return {
             flash, flash_started = update_lightning(lightning, now, weather.current)
         end
         if flash_started then log("lightning flash") end
+        update_weather_audio(now, in_battle, weather.current)
 
         if bt3 and bt3.environment then
             local accepted = bt3.environment(native_environment_state(
