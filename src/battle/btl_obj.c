@@ -31,6 +31,7 @@
 #include "sys/heap.h"
 
 extern void *memset(void *dst, s32 c, u32 n);
+extern void *memcpy(void *dst, const void *src, u32 n);
 extern f32 sqrtf(f32 x);
 
 extern void Vec4_Set(Vec4 *dst, f32 x, f32 y, f32 z, f32 w);
