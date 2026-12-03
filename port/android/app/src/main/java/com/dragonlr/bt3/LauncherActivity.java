@@ -251,12 +251,12 @@ public class LauncherActivity extends Activity {
 
     private void showModsMenu() {
         FrameLayout root = createMenuRoot(true);
-        addMenuOption(currentMenuColumn, "Extra", true);
         addMenuOption(currentMenuColumn, "Mods Lua", true);
         addMenuOption(currentMenuColumn, "Texturas", true);
         addMenuOption(currentMenuColumn, "Voces", true);
         addMenuOption(currentMenuColumn, "Escenarios", true);
         addMenuOption(currentMenuColumn, "Musicas", true);
+        addMenuOption(currentMenuColumn, "Extra", true);
         currentMenuRoot = root;
         menuScreen = 5;
         activePanel = 0;
