@@ -5761,7 +5761,6 @@ static void interp_show(int step) {
            pictures keep coming at the same rate: a frame counter's lows, and a display that follows the pictures'
            rate (G-Sync, FreeSync), no longer see a tick's worth of nothing at every cut. */
         uint64_t t0 = gpu_now();
-        environment_ground_ripples_append();
         backend_frame_end();
         interp_cost(gpu_now() - t0);
         interp_present_log(step < sInterpSteps ? 'D' : 'R');
