@@ -5142,9 +5142,16 @@ static void interp_cost(uint64_t ns) {
         ns = 100000000ull;
     }
     sInterpCostNs = sInterpCostNs == 0 ? ns : (sInterpCostNs * 7 + ns) / 8;
+#ifdef BT3_ANDROID
+    /* Android devices must not have interpolation silently downgraded by the desktop-oriented
+       cost heuristic. Keep the requested interpolation level; the renderer still reports its
+       real frame time so performance can be measured on the device. */
+    return;
+#else
     if (getenv("BT3_INTERP_NOCAP") != NULL) {
         return;
     }
+#endif
     /* down when the pictures take more than 70% of the tick (the rest is the game's own work), up again when one
        step more would take less than half of it */
     while (sInterpCap > 1 && sInterpCostNs * (uint64_t)sInterpCap > 33366700ull * 7 / 10) {
