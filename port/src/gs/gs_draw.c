@@ -205,6 +205,8 @@ uint64_t gGpuTexNs, gGpuPipeNs, gGpuEndNs; /* time spent decoding textures, crea
 /* The same for the picture being drawn only, where it is drawn (the render thread's, or the game's): BT3_DRAW_LOG
    (gs_gpu.c, draw_log). From the start of its list (GsGpu_ListStart). */
 uint64_t gDrawStartNs, gDrawTexNs, gDrawPipeNs, gDrawUpBytes, gDrawImgNs, gDrawLookNs, gDrawVuNs, gDrawXferNs;
+uint64_t gDrawVuStateNs;                 /* of the vertex programs' time: draw_state (sampled: one call in 64, times 64) */
+unsigned gDrawVuStateCalls, gDrawVuStateSame; /* their calls, and those whose GS registers were the previous call's (what a reuse of the result could save) */
 static unsigned sVuProfileSample;
 unsigned gDrawNewTex, gDrawImgMade, gDrawImgFreed, gDrawImgPooled; /* (the last three counted in gs_gpu.c: graphics-chip images, uploads) */
 int gDrawLogged; /* the picture's line is written (Smooth motion's other pictures of the list are not) */
@@ -313,6 +315,8 @@ void GsGpu_ListStart(void) {
     fps_sample();
     gDrawStartNs = SDL_GetTicksNS(); /* (gs_gpu.c's clock, where it is compared) */
     gDrawTexNs = gDrawPipeNs = gDrawUpBytes = gDrawImgNs = gDrawLookNs = gDrawVuNs = gDrawXferNs = 0;
+    gDrawVuStateNs = 0;
+    gDrawVuStateCalls = gDrawVuStateSame = 0;
     sVuProfileSample = 0;
     gDrawNewTex = gDrawImgMade = gDrawImgFreed = gDrawImgPooled = 0;
     gDrawLogged = 0;
@@ -2199,6 +2203,28 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
    shaders/vu6.vert). Vertices: four quadwords each (position with an integer "no draw" flag in w, normal, colour
    as floats, a slot the original fills with s, t). A flagged vertex means: the triangle that ends here is not
    drawn (it only joins two real triangles of the strip). */
+/* draw_state for the vertex programs' strips, with its cost counted: the time of one call in 64, and how many calls
+   came with the same GS registers as the one before (only counted: nothing is reused). Measures whether keeping the
+   result between strips would pay (BT3_DRAW_LOG line, "draw_state"). */
+static int vu_draw_state(int ctx, int vu, GsDraw *d, float *us, float *vs) {
+    static uint64_t prev[10];
+    uint64_t now[10];
+    int ok;
+
+    now[0] = gGs.prim; now[1] = gGs.tex0[ctx]; now[2] = gGs.tex1[ctx]; now[3] = gGs.test[ctx]; now[4] = gGs.clamp[ctx];
+    now[5] = gGs.scissor[ctx]; now[6] = gGs.alpha[ctx]; now[7] = gGs.fba[ctx]; now[8] = gGs.frame[ctx]; now[9] = gGs.zbuf[ctx];
+    gDrawVuStateCalls++;
+    if (memcmp(prev, now, sizeof(now)) == 0) { gDrawVuStateSame++; }
+    memcpy(prev, now, sizeof(now));
+    if ((gDrawVuStateCalls & 63u) == 0) {
+        uint64_t t0 = gpu_now();
+        ok = draw_state(ctx, 0, 0, vu, d, us, vs);
+        gDrawVuStateNs += (gpu_now() - t0) * 64u;
+        return ok;
+    }
+    return draw_state(ctx, 0, 0, vu, d, us, vs);
+}
+
 static void draw_vu6_impl(int ctx, const float *vertices, uint32_t count, const float *consts) {
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
@@ -2212,7 +2238,7 @@ static void draw_vu6_impl(int ctx, const float *vertices, uint32_t count, const 
         gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
-    if (!draw_state(ctx, 0, 0, 3, &d, &us, &vs)) {
+    if (!vu_draw_state(ctx, 3, &d, &us, &vs)) {
         return;
     }
     date_snapshot(&d);
@@ -2282,7 +2308,7 @@ static void draw_vu4_impl(int ctx, const float *vertices, uint32_t count, const 
         gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
-    if (!draw_state(ctx, 0, 0, 2, &d, &us, &vs)) {
+    if (!vu_draw_state(ctx, 2, &d, &us, &vs)) {
         return;
     }
     date_snapshot(&d);
@@ -2340,7 +2366,7 @@ static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t co
         return;
     }
     sToonWanted = layer == 1; /* (the shading ramp: toon_sharpen) */
-    if (!draw_state(ctx, 0, 0, 1, &d, &us, &vs)) {
+    if (!vu_draw_state(ctx, 1, &d, &us, &vs)) {
         sToonWanted = 0;
         return;
     }
