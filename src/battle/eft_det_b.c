@@ -908,7 +908,16 @@ s32 StgRain_Collect(f32 x,f32 y,f32 z,f32 radius,s32 max,f32 *out){
     box.min[2]=z-radius;box.max[2]=z+radius;
     ctx.max=max;ctx.count=0;ctx.out=out;
     oldMode=gStgColMode;oldMesh=gStgColMesh;
-    StgCol_SetModeAll();StgCol_QueryZone(&result,zone,&box,&ctx,(StgColCb)StgRain_Cb);
+    StgCol_SetModeAll();
+    /* The camera's zone plus its immediate neighbours cover the visible ground around zone boundaries. */
+    StgCol_QueryZone(&result,zone,&box,&ctx,(StgColCb)StgRain_Cb);
+    {
+        s32 i;
+        for(i=0;i<zone->nearCount && ctx.count<ctx.max;i++) {
+            StgColZone *near=BtlStage_GetZone(zone->near[i]);
+            if(near!=NULL) StgCol_QueryZone(&result,near,&box,&ctx,(StgColCb)StgRain_Cb);
+        }
+    }
     gStgColMode=oldMode;gStgColMesh=oldMesh;
     return ctx.count;
 }
