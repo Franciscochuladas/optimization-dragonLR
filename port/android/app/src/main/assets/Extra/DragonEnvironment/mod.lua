@@ -4,7 +4,7 @@
 -- No HUD overlays are used; the fight simulation is never changed.
 
 local CONFIG = {
-    mode = "dynamic",             -- "dynamic" or "frozen"
+    mode = "dynamic",             -- "dynamic" or "manual"
     start_hour = 8.0,
     day_cycle_minutes = 5.0,      -- real minutes per in-game 24-hour cycle
 
@@ -312,6 +312,14 @@ return {
     description = "Battle-only day/night lighting, directional sunlight, depth fog, weather particles and storm flashes.",
 
     settings = {
+        { id = "control_mode", label = "Time and weather control", type = "choice",
+          choices = { "Dynamic", "Manual" }, default = 1,
+          tip = "Dynamic changes the environment automatically. Manual lets you choose the hour and weather." },
+        { id = "manual_hour", label = "Manual time (hour)", type = "slider", min = 0, max = 23.75, step = 0.25, default = 8,
+          tip = "Set the time from 00:00 to 23:45. Used in Manual mode." },
+        { id = "manual_weather", label = "Manual weather", type = "choice",
+          choices = { "Sunny", "Partly cloudy", "Cloudy", "Rain", "Storm", "Fog", "Snow" }, default = 1,
+          tip = "Choose the weather independently from the time. Used in Manual mode." },
         { id = "day_night", label = "3D day/night lighting", type = "toggle", default = true },
         { id = "weather_enabled", label = "Weather fog response", type = "toggle", default = true },
         { id = "lightning_enabled", label = "Storm lightning flashes", type = "toggle", default = true },
@@ -325,7 +333,18 @@ return {
         local panels_battle = type(game) == "table" and game.battle_panels == true
         local fighters_battle = type(game) == "table" and game.battle_fighters == true
 
-        update_clock(clock, now, in_battle)
+        -- The settings panel exposes time and weather independently. Keep the automatic
+        -- simulation intact in Dynamic mode; Manual mode pins each selected value.
+        CONFIG.mode = setting("control_mode", 1) == 2 and "manual" or "dynamic"
+        if CONFIG.mode == "manual" then
+            clock.hour = valid_hour(setting("manual_hour", CONFIG.start_hour))
+            local selected_weather = WEATHER_ORDER[math.floor(clamp(setting("manual_weather", 1), 1, #WEATHER_ORDER))]
+            if selected_weather then weather.current = selected_weather end
+            lightning.next_at = nil
+            lightning.started_at = nil
+        else
+            update_clock(clock, now, in_battle)
+        end
 
         if in_battle ~= previous_battle then
             if in_battle then
