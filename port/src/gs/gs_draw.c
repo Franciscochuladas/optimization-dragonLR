@@ -1084,6 +1084,7 @@ static void environment_ground_ripples_append(void) {
         Vu0Uniform u;
         float inv[16], cx, cy, cz, dt;
         int p, active = 0;
+        float spawnRate = env.ripple_rate * 0.01f;
         if (!env_matrix_inverse(camera->screen, inv) || fabsf(inv[11]) < 1.0e-6f) continue;
         cx=inv[8]/inv[11]; cy=inv[9]/inv[11]; cz=inv[10]/inv[11];
         if (!isfinite(cx) || !isfinite(cy) || !isfinite(cz)) continue;
@@ -1102,9 +1103,12 @@ static void environment_ground_ripples_append(void) {
             else active++;
         }
         if (state->triangleCount <= 0) continue;
-        if (active==0 && state->queryNs==now) for (p=0;p<8;p++) environment_ripple_spawn(state);
+        if (spawnRate > 0.0f && active==0 && state->queryNs==now) {
+            int initialSpawns = (int)(8.0f * spawnRate + 0.5f);
+            for (p=0;p<initialSpawns;p++) environment_ripple_spawn(state);
+        }
         state->spawnAccumulator += dt * (env.weather==PORT_ENV_WEATHER_STORM?27.0f:16.0f) *
-                                  (0.25f+env.weather_intensity*0.75f);
+                                  (0.25f+env.weather_intensity*0.75f) * spawnRate;
         while (state->spawnAccumulator>=1.0f) {
             environment_ripple_spawn(state); state->spawnAccumulator-=1.0f;
         }
