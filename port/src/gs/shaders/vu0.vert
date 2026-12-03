@@ -13,6 +13,12 @@ layout(location = 1) in vec4 inNormal;
 layout(location = 2) in vec4 inSt;     // s, t, 1
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec3 vStq;
+layout(location = 2) out vec4 vFogColor;
+layout(location = 3) out vec4 vFogParams;
+layout(location = 4) out vec3 vWorldPos;
+layout(location = 5) out vec3 vWorldNormal;
+layout(location = 6) out vec3 vSunDirection;
+layout(location = 7) out vec4 vSunColor;
 layout(set = 1, binding = 0) uniform U {
     mat4 boneA, boneB;   // VU memory 0..3, 4..7
     vec4 pivotA, pivotB; // 8, 9
@@ -22,6 +28,11 @@ layout(set = 1, binding = 0) uniform U {
     vec4 misc;           // x, y: XYOFFSET in pixels, z: depth maximum, w: layer (0 or 1; 2 = programs 2a / 2b; 3 = program 8; 4 = program 7; 5 = program 1 layer 1; 6 = the rim light)
     vec4 light2;         // program 1: the y components of 10..13
     vec4 target;         // x: GS pixels per texel of the target (gs_draw.c target_lowres; 0 = 1)
+    vec4 environment;   // rgb: ambient multiplier; w: enabled
+    vec4 fogColor;       // rgb: scene fog colour
+    vec4 fogRange;       // x/y: view-depth start/end; z: density; w: enabled
+    vec4 sunColor;       // rgb: directional sunlight colour; w: enabled
+    vec4 sunDirection;   // xyz: normalized direction from surface toward light
 } u;
 void main() {
     float w = u.misc.w == 4.0 ? 1.0 : inPos.w; // layer 4 (debris, rigid): the 4th word is a flag, not a weight
@@ -71,4 +82,11 @@ void main() {
         vColor = u.color1 / 255.0;
         vStq = vec3((mix(nb, na, w) + u.light.w) * 0.5 + 0.5, 0.0, 1.0);
     }
+    if (u.environment.w > 0.5 && (u.misc.w <= 1.0 || u.misc.w == 5.0)) vColor.rgb *= u.environment.rgb;
+    vFogColor = vec4(u.fogColor.rgb, 1.0);
+    vFogParams = vec4(u.fogRange.xyz, u.fogRange.w * u.environment.w);
+    vWorldPos = mix(pb, pa, w);
+    vWorldNormal = normalize(mix(mat3(u.boneB) * inNormal.xyz, mat3(u.boneA) * inNormal.xyz, w));
+    vSunDirection = u.sunDirection.xyz;
+    vSunColor = vec4(u.sunColor.rgb, u.sunColor.w * (u.misc.w <= 1.0 ? 1.0 : 0.0));
 }

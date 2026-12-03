@@ -28,6 +28,7 @@
 #include "menu_text.h"  /* editable labels in the original menu texture slots */
 #include "menu_labels.h"      /* European menu art and native language selector pictures */
 #include "mods.h"             /* the look script mods ask for (bt3.look) */
+#include "environment.h"      /* native environment state published by Lua mods */
 #include <math.h>
 
 /* Stage-name overlay: defined here (C) so both the renderer (gs_gpu.c) and the game's menu (menu_c_e.c) can
@@ -52,6 +53,45 @@ extern int Port_MenusWide(void); /* plat_stub.c: the menu layout "Widescreen" */
 extern int Port_PageAspectMilli(void); /* plat_stub.c: the shape of the page shown now (4:3 in the menus if asked for) */
 extern int gPortMusicPercent, gPortSePercent, gPortVoicePercent, gPortStagePercent;
 
+/* One coherent environment snapshot per emulated frame. The lock is not taken for every primitive. */
+static PortEnvironmentState sEnvironmentFrameState;
+static unsigned sEnvironmentFrame = ~0u;
+static int sEnvironmentLoggedEnabled = -1;
+static int sEnvironmentLoggedWeather = -1;
+static void environment_uniform(Vu0Uniform *u) {
+    int i;
+    if (sEnvironmentFrame != gGsFrame) {
+        PortEnvironment_Read(&sEnvironmentFrameState);
+        sEnvironmentFrame = gGsFrame;
+        if (sEnvironmentLoggedEnabled != (sEnvironmentFrameState.enabled != 0) ||
+            sEnvironmentLoggedWeather != (int)sEnvironmentFrameState.weather) {
+            fprintf(stderr, "bt3: renderer environment %s (weather=%d, intensity=%.2f, time=%.2f)\n",
+                    sEnvironmentFrameState.enabled ? "active" : "inactive",
+                    (int)sEnvironmentFrameState.weather,
+                    sEnvironmentFrameState.weather_intensity,
+                    sEnvironmentFrameState.time_hours);
+            sEnvironmentLoggedEnabled = sEnvironmentFrameState.enabled != 0;
+            sEnvironmentLoggedWeather = (int)sEnvironmentFrameState.weather;
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        u->environment[i] = sEnvironmentFrameState.ambient[i];
+        u->fogColor[i] = sEnvironmentFrameState.fog_color[i];
+    }
+    u->environment[3] = sEnvironmentFrameState.enabled ? 1.0f : 0.0f;
+    u->fogColor[3] = 0.0f;
+    u->fogRange[0] = sEnvironmentFrameState.fog_start;
+    u->fogRange[1] = sEnvironmentFrameState.fog_end;
+    u->fogRange[2] = sEnvironmentFrameState.fog_density;
+    u->fogRange[3] = sEnvironmentFrameState.enabled ? 1.0f : 0.0f;
+    for (i = 0; i < 3; i++) {
+        u->sunColor[i] = sEnvironmentFrameState.sun_color[i];
+        u->sunDirection[i] = sEnvironmentFrameState.sun_direction[i];
+    }
+    u->sunColor[3] = sEnvironmentFrameState.enabled ? 1.0f : 0.0f;
+    u->sunDirection[3] = 0.0f;
+}
+
 /* Shared visual-particle budget. 100 keeps the original rate; lower values evenly
  * thin visual-only spawn requests without touching gameplay or simulation RNG. */
 int Port_FxAllowSpawn(void) {
@@ -72,7 +112,257 @@ int Port_FxAllowSpawn(void) {
     return slot < (unsigned int)quality;
 }
 
+
 static GsBackend *sBackend;
+
+/* Camera-relative weather billboards. Their vertices are reconstructed through the inverse
+   stage projection, then submitted through the normal VU4 pipeline so the scene depth buffer
+   rejects particles hidden by fighters and scenery. */
+#define ENV_PARTICLE_MAX 224
+#define ENV_PARTICLE_VIEWS 4
+typedef struct EnvParticle {
+    float x, y, depth, phase;
+} EnvParticle;
+typedef struct EnvParticleView {
+    int target;
+    int scissor[4];
+    int uniform;
+    uint32_t draw_index;
+    float inverse[16];
+} EnvParticleView;
+static EnvParticle sEnvParticles[ENV_PARTICLE_MAX];
+static int sEnvParticlesReady;
+static uint64_t sEnvParticlesLastNs;
+static uint32_t sEnvParticleRandom = 0x6D2B79F5u;
+
+static float env_particle_random(void) {
+    sEnvParticleRandom = sEnvParticleRandom * 1664525u + 1013904223u;
+    return (float)(sEnvParticleRandom >> 8) * (1.0f / 16777216.0f);
+}
+
+/* Invert a column-major 4x4 matrix (the same layout GLSL reads). */
+static int env_matrix_inverse(const float *m, float out[16]) {
+    double a[4][8];
+    int r, col, k;
+    for (r = 0; r < 4; r++) {
+        for (col = 0; col < 4; col++) a[r][col] = m[col * 4 + r];
+        for (col = 0; col < 4; col++) a[r][col + 4] = r == col ? 1.0 : 0.0;
+    }
+    for (col = 0; col < 4; col++) {
+        int pivot = col;
+        double best = fabs(a[col][col]);
+        for (r = col + 1; r < 4; r++) {
+            double v = fabs(a[r][col]);
+            if (v > best) best = v, pivot = r;
+        }
+        if (best < 1.0e-10) return 0;
+        if (pivot != col) {
+            for (k = 0; k < 8; k++) {
+                double v = a[col][k]; a[col][k] = a[pivot][k]; a[pivot][k] = v;
+            }
+        }
+        {
+            double d = a[col][col];
+            for (k = 0; k < 8; k++) a[col][k] /= d;
+        }
+        for (r = 0; r < 4; r++) {
+            double d;
+            if (r == col) continue;
+            d = a[r][col];
+            for (k = 0; k < 8; k++) a[r][k] -= d * a[col][k];
+        }
+    }
+    for (r = 0; r < 4; r++) {
+        for (col = 0; col < 4; col++) out[col * 4 + r] = (float)a[r][col + 4];
+    }
+    return 1;
+}
+
+/* Convert a desired scene pixel and normalized depth back to a world-space VU4 vertex. */
+static int env_particle_vertex(const float inverse[16], const Vu0Uniform *u, float px, float py, float depth,
+                               float red, float green, float blue, float alpha, float *out) {
+    float tx = 512.0f * (u->target[0] > 0.0f ? u->target[0] : 1.0f);
+    float zmax = fabsf(u->misc[2]);
+    float s[4], p[4];
+    int r;
+    if (tx <= 0.0f || zmax < 1.0f) return 0;
+    s[0] = px + u->misc[0];
+    s[1] = py + u->misc[1];
+    s[2] = depth * zmax;
+    s[3] = 1.0f;
+    for (r = 0; r < 4; r++) {
+        p[r] = inverse[r] * s[0] + inverse[4 + r] * s[1] + inverse[8 + r] * s[2] + inverse[12 + r] * s[3];
+    }
+    if (!isfinite(p[3]) || fabsf(p[3]) < 1.0e-6f) return 0;
+    out[0] = p[0] / p[3]; out[1] = p[1] / p[3]; out[2] = p[2] / p[3]; out[3] = 1.0f;
+    out[4] = red; out[5] = green; out[6] = blue; out[7] = alpha;
+    out[8] = 0.0f; out[9] = 0.0f; out[10] = 1.0f; out[11] = 0.0f;
+    return isfinite(out[0]) && isfinite(out[1]) && isfinite(out[2]);
+}
+
+static void env_particle_quad(const float inverse[16], const Vu0Uniform *u, float *vertices,
+                              float x0, float y0, float x1, float y1, float depth,
+                              float red, float green, float blue, float alpha) {
+    const float xy[6][2] = {
+        {x0, y0}, {x1, y0}, {x1, y1},
+        {x0, y0}, {x1, y1}, {x0, y1}
+    };
+    int i;
+    for (i = 0; i < 6; i++) {
+        if (!env_particle_vertex(inverse, u, xy[i][0], xy[i][1], depth, red, green, blue, alpha,
+                                 vertices + i * 12)) {
+            memset(vertices + i * 12, 0, 12 * sizeof(float));
+        }
+    }
+}
+
+static void environment_particles_append(void) {
+    PortEnvironmentState env;
+    EnvParticleView views[ENV_PARTICLE_VIEWS];
+    GsDraw particleDraws[ENV_PARTICLE_VIEWS];
+    Vu0Uniform particleUniforms[ENV_PARTICLE_VIEWS];
+    uint64_t now = SDL_GetTicksNS();
+    float dt;
+    int particleCount, viewCount = 0, i, j, lastWorld = -1, insertAt;
+    uint32_t verticesPerView, indicesPerView;
+    int isSnow;
+
+    if (sBackend == NULL || !PortEnvironment_Read(&env) || !env.enabled ||
+        (env.weather != PORT_ENV_WEATHER_RAIN && env.weather != PORT_ENV_WEATHER_STORM &&
+         env.weather != PORT_ENV_WEATHER_SNOW) || env.weather_intensity < 0.05f || gGsMainFbp < 0) {
+        return;
+    }
+
+    isSnow = env.weather == PORT_ENV_WEATHER_SNOW;
+    particleCount = isSnow ? (int)(40.0f + env.weather_intensity * 64.0f) :
+                    env.weather == PORT_ENV_WEATHER_STORM ? (int)(128.0f + env.weather_intensity * 80.0f) :
+                    (int)(88.0f + env.weather_intensity * 72.0f);
+    if (particleCount > ENV_PARTICLE_MAX) particleCount = ENV_PARTICLE_MAX;
+    if (particleCount < 1) return;
+
+    if (sEnvParticlesLastNs == 0 || now < sEnvParticlesLastNs) dt = 0.0f;
+    else dt = (float)(now - sEnvParticlesLastNs) / 1000000000.0f;
+    sEnvParticlesLastNs = now;
+    if (dt > 0.05f) dt = 0.05f;
+    if (!sEnvParticlesReady) {
+        for (i = 0; i < ENV_PARTICLE_MAX; i++) {
+            sEnvParticles[i].x = env_particle_random();
+            sEnvParticles[i].y = env_particle_random();
+            sEnvParticles[i].depth = 0.18f + env_particle_random() * 0.76f;
+            sEnvParticles[i].phase = env_particle_random() * 6.2831853f;
+        }
+        sEnvParticlesReady = 1;
+    }
+    for (i = 0; i < particleCount; i++) {
+        EnvParticle *p = &sEnvParticles[i];
+        float drift = env.wind[0] * (isSnow ? 0.055f : 0.12f);
+        if (isSnow) {
+            p->y += dt * (0.10f + p->depth * 0.16f);
+            p->x += dt * (drift + sinf((float)(now / 1000000000.0) * 0.8f + p->phase) * 0.025f);
+        } else {
+            p->y += dt * (0.48f + p->depth * 0.56f);
+            p->x += dt * drift;
+        }
+        if (p->y > 1.06f) {
+            p->y = -0.04f;
+            p->x = env_particle_random();
+        }
+        if (p->x < -0.05f) p->x += 1.10f;
+        if (p->x > 1.05f) p->x -= 1.10f;
+    }
+
+    for (i = 0; i < (int)gsDrawCount; i++) {
+        const GsDraw *d = &gsDraws[i];
+        if (d->target < 0 || d->target >= gsTargetCount || gsTargets[d->target].fbp != (uint32_t)gGsMainFbp) continue;
+        if (d->vu != 0) lastWorld = i;
+        if (d->vu != 2 || d->uniform < 0 || (uint32_t)d->uniform >= gsVuUniCount ||
+            d->scissor[2] <= 0 || d->scissor[3] <= 0) continue;
+        for (j = 0; j < viewCount; j++) {
+            if (views[j].target == d->target && memcmp(views[j].scissor, d->scissor, sizeof(d->scissor)) == 0) break;
+        }
+        if (j == viewCount && viewCount < ENV_PARTICLE_VIEWS) {
+            views[j].target = d->target;
+            memcpy(views[j].scissor, d->scissor, sizeof(d->scissor));
+            views[j].uniform = d->uniform;
+            views[j].draw_index = (uint32_t)i;
+            viewCount++;
+        } else if (j < viewCount) {
+            views[j].uniform = d->uniform;
+            views[j].draw_index = (uint32_t)i;
+        }
+    }
+    if (viewCount == 0 || lastWorld < 0) return;
+
+    verticesPerView = (uint32_t)particleCount * 6u;
+    indicesPerView = verticesPerView;
+    if (gsDrawCount + (uint32_t)viewCount > MAX_DRAWS ||
+        gsVuUniCount + (uint32_t)viewCount > MAX_VU_UNIFORMS ||
+        gsVuVertCount + verticesPerView * (uint32_t)viewCount > MAX_VU_VERTS ||
+        gsVuIdxCount + indicesPerView * (uint32_t)viewCount > MAX_VU_IDX) return;
+
+    for (i = 0; i < viewCount; i++) {
+        const Vu0Uniform *camera = &gsVuUni[views[i].uniform];
+        Vu0Uniform *u = &particleUniforms[i];
+        float inv[16];
+        int x0 = views[i].scissor[0] / SCALE, y0 = views[i].scissor[1] / SCALE;
+        int width = views[i].scissor[2] / SCALE, height = views[i].scissor[3] / SCALE;
+        float red = isSnow ? 226.0f : 164.0f, green = isSnow ? 238.0f : 202.0f;
+        float blue = isSnow ? 255.0f : 232.0f, alpha = isSnow ? 112.0f : 78.0f;
+        if (width <= 0 || height <= 0 || !env_matrix_inverse(camera->screen, inv)) return;
+        *u = *camera;
+        u->environment[3] = 0.0f; /* particles retain their own weather colour */
+        u->fogRange[3] = 0.0f;
+        u->sunColor[3] = 0.0f;
+        for (j = 0; j < 3; j++) u->sunColor[j] = 0.0f;
+        for (j = 0; j < 3; j++) u->sunDirection[j] = 0.0f;
+
+        {
+            uint32_t firstVertex = gsVuVertCount;
+            uint32_t firstIndex = gsVuIdxCount;
+            int p;
+            for (p = 0; p < particleCount; p++) {
+                const EnvParticle *particle = &sEnvParticles[p];
+                float px = (float)x0 + particle->x * (float)width;
+                float py = (float)y0 + particle->y * (float)height;
+                float size = (isSnow ? 1.4f : 0.65f) + particle->depth * (isSnow ? 2.4f : 1.6f);
+                float length = isSnow ? size : 7.0f + particle->depth * 13.0f;
+                float skew = isSnow ? 0.0f : env.wind[0] * length * 0.28f;
+                float *v = &gsVuVerts[(size_t)gsVuVertCount * 12];
+                env_particle_quad(inv, u, v, px - size, py - length * 0.5f,
+                                  px + size + skew, py + length * 0.5f, particle->depth,
+                                  red, green, blue, alpha);
+                for (j = 0; j < 6; j++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + (uint32_t)j;
+                gsVuVertCount += 6;
+            }
+            memset(&particleDraws[i], 0, sizeof(particleDraws[i]));
+            particleDraws[i].vu = 2;
+            particleDraws[i].uniform = (int)gsVuUniCount + i;
+            particleDraws[i].first = firstIndex;
+            particleDraws[i].count = gsVuIdxCount - firstIndex;
+            particleDraws[i].target = views[i].target;
+            particleDraws[i].tex = gsWhite;
+            particleDraws[i].sampler = 0;
+            particleDraws[i].pipeline = sBackend->pipeGet(69u | (2u << 10) | (15u << 16) | (2u << 20) | (1u << 23));
+            if (particleDraws[i].pipeline < 0) return;
+            memcpy(particleDraws[i].scissor, views[i].scissor, sizeof(particleDraws[i].scissor));
+            particleUniforms[i] = *u;
+            (void)firstVertex;
+        }
+    }
+
+    insertAt = lastWorld + 1;
+    if (insertAt < 0 || insertAt > (int)gsDrawCount) return;
+    memmove(&gsDraws[insertAt + viewCount], &gsDraws[insertAt],
+            (gsDrawCount - (uint32_t)insertAt) * sizeof(GsDraw));
+    for (i = 0; i < viewCount; i++) {
+        gsVuUni[gsVuUniCount++] = particleUniforms[i];
+        gsDraws[insertAt + i] = particleDraws[i];
+        gsTargets[particleDraws[i].target].draws++;
+        gsTargets[particleDraws[i].target].gen = gGsPageGen[gsTargets[particleDraws[i].target].fbp & 511];
+    }
+    gsDrawCount += (uint32_t)viewCount;
+}
+
 
 /* Texture-pack cache entries borrowed by Vulkan remain pinned until a backend frameEnd has copied
    their bytes into its transfer buffer. If this small bookkeeping allocation fails, uploads fall
@@ -205,9 +495,6 @@ uint64_t gGpuTexNs, gGpuPipeNs, gGpuEndNs; /* time spent decoding textures, crea
 /* The same for the picture being drawn only, where it is drawn (the render thread's, or the game's): BT3_DRAW_LOG
    (gs_gpu.c, draw_log). From the start of its list (GsGpu_ListStart). */
 uint64_t gDrawStartNs, gDrawTexNs, gDrawPipeNs, gDrawUpBytes, gDrawImgNs, gDrawLookNs, gDrawVuNs, gDrawXferNs;
-uint64_t gDrawVuStateNs;                 /* of the vertex programs' time: draw_state (sampled: one call in 64, times 64) */
-unsigned gDrawVuStateCalls, gDrawVuStateSame; /* their calls, and those whose GS registers were the previous call's (what a reuse of the result could save) */
-static unsigned sVuProfileSample;
 unsigned gDrawNewTex, gDrawImgMade, gDrawImgFreed, gDrawImgPooled; /* (the last three counted in gs_gpu.c: graphics-chip images, uploads) */
 int gDrawLogged; /* the picture's line is written (Smooth motion's other pictures of the list are not) */
 
@@ -276,48 +563,10 @@ static int menu_piece_moving(const Vtx *v, const Vtx *last, float x0, float x1, 
     return m->moved != 0 && gGsFrame - m->moved <= 1; /* (as soon as it stops it is cut: parked off the screen) */
 }
 
-/* Render cadence, sampled once per submitted game picture (not once per draw).
-   VU1 activity describes the immediately preceding completed Vulkan frame. */
-extern int GsGpu_LastFrameHadVu(void);
-extern unsigned GsGpu_LastFrameVuDraws(void);
-extern unsigned GsGpu_LastFrameVuIndices(void);
-static uint64_t sFpsLastNs, sFpsSumNs, sFpsMinNs, sFpsMaxNs;
-static unsigned sFpsSamples, sFpsVuFrames, sFpsVuDraws, sFpsVuIndices;
-static void fps_sample(void) {
-#if defined(BT3_ANDROID)
-    uint64_t now = SDL_GetTicksNS();
-    if (sFpsLastNs != 0 && now > sFpsLastNs) {
-        uint64_t delta = now - sFpsLastNs;
-        if (sFpsSamples == 0 || delta < sFpsMinNs) sFpsMinNs = delta;
-        if (delta > sFpsMaxNs) sFpsMaxNs = delta;
-        sFpsSumNs += delta;
-        if (GsGpu_LastFrameHadVu()) sFpsVuFrames++;
-        sFpsVuDraws += GsGpu_LastFrameVuDraws();
-        sFpsVuIndices += GsGpu_LastFrameVuIndices();
-        if (++sFpsSamples == 60) {
-            double avgMs = (double)sFpsSumNs / 60.0 / 1e6;
-            double fps = sFpsSumNs != 0 ? 60.0e9 / (double)sFpsSumNs : 0.0;
-            fprintf(stderr, "fps: frame %u: render %.1f FPS, frame avg %.2f ms, min %.2f ms, max %.2f ms (60 intervals)\n",
-                    gGsFrame, fps, avgMs, (double)sFpsMinNs / 1e6, (double)sFpsMaxNs / 1e6);
-            fprintf(stderr, "fps: VU1 activity: %u/60 frames, %.1f draws/frame, %.1f indices/frame\n",
-                    sFpsVuFrames, sFpsVuDraws / 60.0, sFpsVuIndices / 60.0);
-            sFpsSamples = 0;
-            sFpsVuFrames = sFpsVuDraws = sFpsVuIndices = 0;
-            sFpsSumNs = sFpsMinNs = sFpsMaxNs = 0;
-        }
-    }
-    sFpsLastNs = now;
-#endif
-}
-
 void GsGpu_ListStart(void) {
     sMenuFree = 0;
-    fps_sample();
     gDrawStartNs = SDL_GetTicksNS(); /* (gs_gpu.c's clock, where it is compared) */
     gDrawTexNs = gDrawPipeNs = gDrawUpBytes = gDrawImgNs = gDrawLookNs = gDrawVuNs = gDrawXferNs = 0;
-    gDrawVuStateNs = 0;
-    gDrawVuStateCalls = gDrawVuStateSame = 0;
-    sVuProfileSample = 0;
     gDrawNewTex = gDrawImgMade = gDrawImgFreed = gDrawImgPooled = 0;
     gDrawLogged = 0;
 }
@@ -2203,29 +2452,7 @@ void GsGpu_Draw(int type, int ctx, const GsVertex *v) {
    shaders/vu6.vert). Vertices: four quadwords each (position with an integer "no draw" flag in w, normal, colour
    as floats, a slot the original fills with s, t). A flagged vertex means: the triangle that ends here is not
    drawn (it only joins two real triangles of the strip). */
-/* draw_state for the vertex programs' strips, with its cost counted: the time of one call in 64, and how many calls
-   came with the same GS registers as the one before (only counted: nothing is reused). Measures whether keeping the
-   result between strips would pay (BT3_DRAW_LOG line, "draw_state"). */
-static int vu_draw_state(int ctx, int vu, GsDraw *d, float *us, float *vs) {
-    static uint64_t prev[10];
-    uint64_t now[10];
-    int ok;
-
-    now[0] = gGs.prim; now[1] = gGs.tex0[ctx]; now[2] = gGs.tex1[ctx]; now[3] = gGs.test[ctx]; now[4] = gGs.clamp[ctx];
-    now[5] = gGs.scissor[ctx]; now[6] = gGs.alpha[ctx]; now[7] = gGs.fba[ctx]; now[8] = gGs.frame[ctx]; now[9] = gGs.zbuf[ctx];
-    gDrawVuStateCalls++;
-    if (memcmp(prev, now, sizeof(now)) == 0) { gDrawVuStateSame++; }
-    memcpy(prev, now, sizeof(now));
-    if ((gDrawVuStateCalls & 63u) == 0) {
-        uint64_t t0 = gpu_now();
-        ok = draw_state(ctx, 0, 0, vu, d, us, vs);
-        gDrawVuStateNs += (gpu_now() - t0) * 64u;
-        return ok;
-    }
-    return draw_state(ctx, 0, 0, vu, d, us, vs);
-}
-
-static void draw_vu6_impl(int ctx, const float *vertices, uint32_t count, const float *consts) {
+void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *consts) {
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
@@ -2238,11 +2465,12 @@ static void draw_vu6_impl(int ctx, const float *vertices, uint32_t count, const 
         gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
-    if (!vu_draw_state(ctx, 3, &d, &us, &vs)) {
+    if (!draw_state(ctx, 0, 0, 3, &d, &us, &vs)) {
         return;
     }
     date_snapshot(&d);
     memset(&u, 0, sizeof(u));
+    environment_uniform(&u);
     memcpy(u.boneA, &consts[0x0C * 4], 64);  /* world -> shadow camera */
     u.pivotA[0] = consts[0x10 * 4];          /* texture scale */
     u.pivotB[0] = us;
@@ -2286,33 +2514,27 @@ static void draw_vu6_impl(int ctx, const float *vertices, uint32_t count, const 
     gsDraws[gsDrawCount++] = d;
 }
 
-void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *consts) {
-    int sample = (sVuProfileSample++ & 63u) == 0;
-    uint64_t start = sample ? gpu_now() : 0;
-    draw_vu6_impl(ctx, vertices, count, consts);
-    if (sample) { gDrawVuNs += (gpu_now() - start) * 64u; }
-}
-
 /* Vertex program 4 as a shader: one strip of stage geometry (see shaders/vu4.vert). Vertices: position, colour
    (0..255 floats), texture coordinates, 48 bytes; the screen matrix is VU memory 0..3. */
-static void draw_vu4_impl(int ctx, const float *vertices, uint32_t count, const float *consts) {
+void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *consts) {
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
     Vu0Uniform u;
     GsDraw d, *last;
     float us, vs;
-    uint32_t i, *idx;
+    uint32_t i, k;
 
     if (count < 3 || gsVuVertCount + count > MAX_VU_VERTS || gsVuIdxCount + (count - 2) * 3 > MAX_VU_IDX || gsDrawCount == MAX_DRAWS ||
         gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
-    if (!vu_draw_state(ctx, 2, &d, &us, &vs)) {
+    if (!draw_state(ctx, 0, 0, 2, &d, &us, &vs)) {
         return;
     }
     date_snapshot(&d);
     memset(&u, 0, sizeof(u));
+    environment_uniform(&u);
     memcpy(u.screen, &consts[0], 64);
     u.misc[0] = (float)(gGs.xyoffset[ctx] & 0xFFFF) / 16.0f;
     u.misc[1] = (float)((gGs.xyoffset[ctx] >> 32) & 0xFFFF) / 16.0f;
@@ -2320,13 +2542,11 @@ static void draw_vu4_impl(int ctx, const float *vertices, uint32_t count, const 
     if (depth_frac()) { u.misc[2] = -u.misc[2]; }
     d.vu = 2;
     d.first = gsVuIdxCount;
-    idx = gsVuIdx + d.first;
     for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
-        *idx++ = gsVuVertCount + i;
-        *idx++ = gsVuVertCount + i + 1;
-        *idx++ = gsVuVertCount + i + 2;
+        for (k = 0; k < 3; k++) {
+            gsVuIdx[gsVuIdxCount++] = gsVuVertCount + i + k;
+        }
     }
-    gsVuIdxCount = (uint32_t)(idx - gsVuIdx);
     d.count = gsVuIdxCount - d.first;
     memcpy(&gsVuVerts[gsVuVertCount * 12], vertices, count * 48);
     gsVuVertCount += count;
@@ -2343,30 +2563,23 @@ static void draw_vu4_impl(int ctx, const float *vertices, uint32_t count, const 
     gsDraws[gsDrawCount++] = d;
 }
 
-void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *consts) {
-    int sample = (sVuProfileSample++ & 63u) == 0;
-    uint64_t start = sample ? gpu_now() : 0;
-    draw_vu4_impl(ctx, vertices, count, consts);
-    if (sample) { gDrawVuNs += (gpu_now() - start) * 64u; }
-}
-
 /* Vertex program 0 as a shader: one strip of the fighters' models (see shaders/vu0.vert and gs_vu1.c). The strip
    becomes a triangle list of the program's own 48-byte vertices; the constants go into a uniform block. */
-static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t count, const float *consts) {
+void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, const float *consts) {
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
     Vu0Uniform u;
     GsDraw d, *last;
     float us, vs;
-    uint32_t i, *idx;
+    uint32_t i, k;
 
     if (count < 3 || gsVuVertCount + count > MAX_VU_VERTS || gsVuIdxCount + (count - 2) * 3 > MAX_VU_IDX || gsDrawCount == MAX_DRAWS ||
         gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
     sToonWanted = layer == 1; /* (the shading ramp: toon_sharpen) */
-    if (!vu_draw_state(ctx, 1, &d, &us, &vs)) {
+    if (!draw_state(ctx, 0, 0, 1, &d, &us, &vs)) {
         sToonWanted = 0;
         return;
     }
@@ -2391,9 +2604,9 @@ static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t co
     if (depth_frac()) { u.misc[2] = -u.misc[2]; }
     u.misc[3] = (float)layer;
     u.light2[0] = consts[41]; u.light2[1] = consts[45]; u.light2[2] = consts[49]; u.light2[3] = consts[53];
+    environment_uniform(&u);
     d.vu = 1;
     d.first = gsVuIdxCount;
-    idx = gsVuIdx + d.first;
     for (i = 0; i + 2 < count; i++) { /* strip -> triangles */
         if (layer == 4) { /* debris: a flagged vertex does not complete a triangle */
             uint32_t flag;
@@ -2402,15 +2615,11 @@ static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t co
                 continue;
             }
         }
-        *idx++ = gsVuVertCount + i;
-        *idx++ = gsVuVertCount + i + 1;
-        *idx++ = gsVuVertCount + i + 2;
+        for (k = 0; k < 3; k++) {
+            gsVuIdx[gsVuIdxCount++] = gsVuVertCount + i + k;
+        }
     }
-    gsVuIdxCount = (uint32_t)(idx - gsVuIdx);
     d.count = gsVuIdxCount - d.first;
-    if (d.count == 0) {
-        return; /* debris strips can contain no complete triangles; do not record an empty GPU draw */
-    }
     memcpy(&gsVuVerts[gsVuVertCount * 12], vertices, count * 48);
     gsVuVertCount += count;
     gsTargets[d.target].draws++;
@@ -2452,13 +2661,6 @@ static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t co
         gsVuUni[gsVuUniCount++] = u;
         gsDraws[gsDrawCount++] = r;
     }
-}
-
-void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, const float *consts) {
-    int sample = (sVuProfileSample++ & 63u) == 0;
-    uint64_t start = sample ? gpu_now() : 0;
-    draw_vu0_impl(layer, ctx, vertices, count, consts);
-    if (sample) { gDrawVuNs += (gpu_now() - start) * 64u; }
 }
 
 /* The game uploaded pixels straight into a display buffer (a movie frame). Remembers the place in the frame's
@@ -5171,16 +5373,9 @@ static void interp_cost(uint64_t ns) {
         ns = 100000000ull;
     }
     sInterpCostNs = sInterpCostNs == 0 ? ns : (sInterpCostNs * 7 + ns) / 8;
-#ifdef BT3_ANDROID
-    /* Android devices must not have interpolation silently downgraded by the desktop-oriented
-       cost heuristic. Keep the requested interpolation level; the renderer still reports its
-       real frame time so performance can be measured on the device. */
-    return;
-#else
     if (getenv("BT3_INTERP_NOCAP") != NULL) {
         return;
     }
-#endif
     /* down when the pictures take more than 70% of the tick (the rest is the game's own work), up again when one
        step more would take less than half of it */
     while (sInterpCap > 1 && sInterpCostNs * (uint64_t)sInterpCap > 33366700ull * 7 / 10) {
@@ -5528,6 +5723,7 @@ void GsGpu_FrameEnd(void) {
                     sInterpSaved.tdraws[i] = gsTargets[i].draws;
                 }
             }
+            if (gsInterp == 0) environment_particles_append();
             t1 = gpu_now();
             backend_frame_end();
             interp_cost(gpu_now() - t1);

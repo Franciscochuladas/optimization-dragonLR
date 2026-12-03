@@ -46,6 +46,11 @@ typedef struct Vu0Uniform {
     float boneA[16], boneB[16], pivotA[4], pivotB[4], screen[16], light[4], color0[4], color1[4], misc[4];
     float light2[4]; /* program 1: the y components of 10..13 (the second texture coordinate of its layer 1) */
     float target[4]; /* x: GS pixels per texel of the target (SCALE for a work buffer at the PS2's resolution, target_lowres; 0 = 1) */
+    float environment[4]; /* rgb: ambient multiplier; w: environment enabled */
+    float fogColor[4];    /* rgb: scene fog colour */
+    float fogRange[4];    /* x/y: view-depth start/end; z: density; w: enabled */
+    float sunColor[4];    /* rgb: directional sunlight colour; w: enabled */
+    float sunDirection[4]; /* xyz: normalized direction from surface toward light */
 } Vu0Uniform;
 
 /* The shared side of a render target: everything that is GS state (which frame-buffer address it is,

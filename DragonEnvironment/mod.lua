@@ -1,0 +1,373 @@
+-- Dragon Environment v0.3.2
+-- Cross-platform Lua visual environment layer for DragonLR.
+-- Uses the native environment API from on_frame; visual changes are applied by scene shaders.
+-- No HUD overlays are used; the fight simulation is never changed.
+
+local CONFIG = {
+    mode = "dynamic",             -- "dynamic" or "frozen"
+    start_hour = 8.0,
+    day_cycle_minutes = 5.0,      -- real minutes per in-game 24-hour cycle
+
+    lightning = {
+        enabled = true,
+        min_interval = 7.0,
+        max_interval = 15.0,
+        min_duration = 0.16,
+        max_duration = 0.30,
+        strength = 0.82,
+    },
+
+    weather = {
+        enabled = true,
+        initial = "sunny",
+        frozen = "sunny",
+        check_interval_hours = 6.0,
+        precipitation_cooldown_hours = 24.0,
+        probabilities = {
+            sunny = 70.0,
+            partly_cloudy = 0.0,
+            cloudy = 0.0,
+            rain = 15.0,
+            storm = 8.0,
+            fog = 0.0,
+            snow = 7.0, -- weather state; particle rendering is not included yet
+        },
+    },
+}
+
+local WEATHER_ORDER = {
+    "sunny", "partly_cloudy", "cloudy", "rain", "storm", "fog", "snow"
+}
+
+local PRECIPITATION = { rain = true, storm = true, snow = true }
+local WEATHER_LABELS = {
+    sunny = "sunny",
+    partly_cloudy = "partly cloudy",
+    cloudy = "cloudy",
+    rain = "rain",
+    storm = "storm",
+    fog = "fog",
+    snow = "snow",
+}
+
+local function setting(id, fallback)
+    if bt3 and bt3.setting then
+        local value = bt3.setting(id)
+        if value ~= nil then
+            return value
+        end
+    end
+    return fallback
+end
+
+local function clamp(value, low, high)
+    value = tonumber(value) or low
+    if value ~= value then return low end
+    return math.max(low, math.min(high, value))
+end
+
+local function valid_hour(value)
+    if type(value) ~= "number" then return 8.0 end
+    return value % 24.0
+end
+
+local function format_time(hour)
+    local total = math.floor(valid_hour(hour) * 60.0 + 0.5) % 1440
+    return string.format("%02d:%02d", math.floor(total / 60), total % 60)
+end
+
+local function time_phase(hour)
+    hour = valid_hour(hour)
+    -- Five-minute cycle: day 1:30, afternoon 1:00, night 1:30, dawn 1:00.
+    -- 06:00-13:12 = day; 13:12-16:00 = afternoon; 16:00-18:00 = dusk;
+    -- 18:00-01:12 = night; 01:12-06:00 = dawn.
+    if hour >= 18.0 or hour < 1.2 then return "night"
+    elseif hour < 6.0 then return "dawn"
+    elseif hour < 13.2 then return "day"
+    elseif hour < 16.0 then return "afternoon"
+    end
+    return "dusk"
+end
+
+local function new_clock()
+    return {
+        hour = valid_hour(CONFIG.start_hour),
+        elapsed_hours = 0.0,
+        last_time = nil,
+    }
+end
+
+-- game.time is a monotonic clock in seconds supplied by the native mod API.
+-- Using it avoids assuming that every platform renders exactly 60 frames per second.
+-- Advance only during a confirmed battle. This clock is independent of the match timer.
+local function update_clock(clock, now, in_battle)
+    if type(now) ~= "number" then return end
+    if CONFIG.mode ~= "dynamic" or not in_battle then
+        clock.last_time = now -- discard menu/loading time instead of catching up on battle entry
+        return
+    end
+    if clock.last_time == nil then
+        clock.last_time = now
+        return
+    end
+
+    local delta = now - clock.last_time
+    clock.last_time = now
+    if delta <= 0 then return end
+    if delta > 1.0 then delta = 1.0 end -- avoid a large jump after a pause or resume
+
+    local cycle = clamp(setting("cycle_minutes", CONFIG.day_cycle_minutes), 1.0, 1440.0)
+    local added = delta * 24.0 / (cycle * 60.0)
+    clock.elapsed_hours = clock.elapsed_hours + added
+    clock.hour = (clock.hour + added) % 24.0
+end
+
+local function positive_weight(value)
+    local weight = tonumber(value) or 0.0
+    if weight ~= weight or weight < 0.0 then return 0.0 end
+    return weight
+end
+
+local function roll_weather(precipitation_blocked)
+    local weights, total = {}, 0.0
+    for _, name in ipairs(WEATHER_ORDER) do
+        local weight = positive_weight(CONFIG.weather.probabilities[name])
+        if precipitation_blocked and PRECIPITATION[name] then weight = 0.0 end
+        weights[name] = weight
+        total = total + weight
+    end
+    if total <= 0.0 then return "sunny" end
+
+    local roll, accumulated = math.random() * total, 0.0
+    for _, name in ipairs(WEATHER_ORDER) do
+        accumulated = accumulated + weights[name]
+        if roll < accumulated then return name end
+    end
+    return "sunny"
+end
+
+local function new_weather()
+    local selected = CONFIG.mode == "frozen" and CONFIG.weather.frozen or CONFIG.weather.initial
+    if type(selected) ~= "string" or WEATHER_LABELS[selected] == nil then selected = "sunny" end
+
+    local interval = clamp(CONFIG.weather.check_interval_hours, 1.0, 240.0)
+    return {
+        current = selected,
+        next_roll_hour = interval,
+        last_precipitation_hour = -math.huge,
+    }
+end
+
+local function update_weather(weather, elapsed_hours)
+    if CONFIG.mode ~= "dynamic" or not setting("weather_enabled", CONFIG.weather.enabled) then return nil end
+    if elapsed_hours < weather.next_roll_hour then return nil end
+
+    local interval = clamp(CONFIG.weather.check_interval_hours, 1.0, 240.0)
+    weather.next_roll_hour = elapsed_hours + interval
+
+    local cooldown = clamp(CONFIG.weather.precipitation_cooldown_hours, 0.0, 240.0)
+    local blocked = elapsed_hours - weather.last_precipitation_hour < cooldown
+    local selected = roll_weather(blocked)
+    local previous = weather.current
+    weather.current = selected
+
+    if PRECIPITATION[selected] then weather.last_precipitation_hour = elapsed_hours end
+    if selected ~= previous then return selected end
+    return nil
+end
+
+local function log(message)
+    if bt3 and bt3.log then bt3.log("[Dragon Environment] " .. message) end
+end
+
+local function native_environment_state(hour, phase, weather_name, enabled, lightning_strength)
+    local ambient, sun
+    if phase == "night" then
+        ambient, sun = { r = 0.42, g = 0.48, b = 0.68 }, { r = 0.52, g = 0.62, b = 0.88 }
+    elseif phase == "dawn" then
+        ambient, sun = { r = 0.82, g = 0.66, b = 0.62 }, { r = 1.0, g = 0.66, b = 0.48 }
+    elseif phase == "dusk" then
+        ambient, sun = { r = 0.82, g = 0.60, b = 0.58 }, { r = 1.0, g = 0.58, b = 0.42 }
+    elseif phase == "afternoon" then
+        ambient, sun = { r = 1.02, g = 0.96, b = 0.88 }, { r = 1.0, g = 0.90, b = 0.78 }
+    else
+        ambient, sun = { r = 1.0, g = 1.0, b = 0.98 }, { r = 1.0, g = 0.98, b = 0.92 }
+    end
+
+    local native_weather, intensity = "clear", 0.0
+    if weather_name == "partly_cloudy" then
+        native_weather, intensity = "cloudy", 0.18
+    elseif weather_name == "cloudy" then
+        native_weather, intensity = "cloudy", 0.42
+    elseif weather_name == "rain" then
+        native_weather, intensity = "rain", 0.58
+    elseif weather_name == "storm" then
+        native_weather, intensity = "storm", 0.88
+    elseif weather_name == "snow" then
+        native_weather, intensity = "snow", 0.52
+    end
+
+    local weather_enabled = setting("weather_enabled", CONFIG.weather.enabled)
+    if not weather_enabled then native_weather, intensity = "clear", 0.0 end
+    local fog_density = weather_enabled and (weather_name == "fog" and 0.42
+        or weather_name == "cloudy" and 0.07
+        or weather_name == "rain" and 0.035
+        or weather_name == "storm" and 0.08
+        or weather_name == "snow" and 0.055 or 0.0) or 0.0
+    local strength = clamp(setting("visual_strength", 70), 0, 100) / 100.0
+    if not setting("day_night", true) then
+        ambient = { r = 1.0, g = 1.0, b = 1.0 }
+    else
+        ambient = {
+            r = 1.0 + (ambient.r - 1.0) * strength,
+            g = 1.0 + (ambient.g - 1.0) * strength,
+            b = 1.0 + (ambient.b - 1.0) * strength,
+        }
+    end
+    fog_density = fog_density * strength
+
+    -- A storm flash is a short scene-wide light pulse, not a screen overlay.
+    -- The native vertex shaders already apply the ambient multiplier to world geometry.
+    lightning_strength = clamp(lightning_strength or 0.0, 0.0, 1.0)
+    if lightning_strength > 0.0 then
+        local flash = lightning_strength * CONFIG.lightning.strength
+        ambient = {
+            r = clamp(ambient.r + flash * 0.78, 0.0, 2.0),
+            g = clamp(ambient.g + flash * 0.84, 0.0, 2.0),
+            b = clamp(ambient.b + flash, 0.0, 2.0),
+        }
+    end
+
+    local sun_angle = (hour - 6.0) * math.pi / 12.0
+    return {
+        enabled = enabled,
+        time = hour,
+        ambient = ambient,
+        sun_color = sun,
+        sun_direction = { x = math.cos(sun_angle), y = -math.sin(sun_angle), z = 0.0 },
+        fog = {
+            color = lightning_strength > 0.0
+                and { r = 0.78, g = 0.84, b = 0.96 }
+                or { r = 0.62, g = 0.68, b = 0.74 },
+            start = 120.0,
+            finish = 900.0,
+            density = fog_density,
+        },
+        weather = native_weather,
+        intensity = intensity,
+        wind = { x = weather_name == "storm" and 0.72 or weather_name == "rain" and 0.28 or 0.08, y = 0.0 },
+    }
+end
+
+local clock = new_clock()
+local weather = new_weather()
+local lightning = { next_at = nil, started_at = nil, duration = 0.0, peak = 0.0 }
+local previous_phase = time_phase(clock.hour)
+local previous_battle = false
+local started = false
+local publish_failed = false
+
+local function update_lightning(state, now, weather_name)
+    if not CONFIG.lightning.enabled
+        or not setting("lightning_enabled", true)
+        or weather_name ~= "storm"
+        or type(now) ~= "number" then
+        state.next_at = nil
+        state.started_at = nil
+        return 0.0, false
+    end
+
+    if state.next_at == nil then
+        state.next_at = now + CONFIG.lightning.min_interval
+            + math.random() * (CONFIG.lightning.max_interval - CONFIG.lightning.min_interval)
+    end
+
+    if state.started_at == nil and now >= state.next_at then
+        state.started_at = now
+        state.duration = CONFIG.lightning.min_duration
+            + math.random() * (CONFIG.lightning.max_duration - CONFIG.lightning.min_duration)
+        state.peak = 0.78 + math.random() * 0.22
+        return state.peak, true
+    end
+
+    if state.started_at ~= nil then
+        local elapsed = now - state.started_at
+        if elapsed >= state.duration then
+            state.started_at = nil
+            state.next_at = now + CONFIG.lightning.min_interval
+                + math.random() * (CONFIG.lightning.max_interval - CONFIG.lightning.min_interval)
+            return 0.0, false
+        end
+        local fade = 1.0 - clamp(elapsed / state.duration, 0.0, 1.0)
+        return state.peak * fade * fade, false
+    end
+
+    return 0.0, false
+end
+
+return {
+    name = "Dragon Environment",
+    version = "0.3.2",
+    author = "DragonLR community",
+    description = "Battle-only day/night lighting, directional sunlight, depth fog, weather particles and storm flashes.",
+
+    settings = {
+        { id = "day_night", label = "3D day/night lighting", type = "toggle", default = true },
+        { id = "weather_enabled", label = "Weather fog response", type = "toggle", default = true },
+        { id = "lightning_enabled", label = "Storm lightning flashes", type = "toggle", default = true },
+        { id = "cycle_minutes", label = "Day cycle (minutes)", type = "slider", min = 1, max = 240, step = 1, default = 5 },
+        { id = "visual_strength", label = "Environment strength", type = "slider", min = 0, max = 100, step = 5, default = 70 },
+    },
+
+    on_frame = function(game)
+        local now = type(game) == "table" and game.time or nil
+        local in_battle = type(game) == "table" and game.battle == true
+        local panels_battle = type(game) == "table" and game.battle_panels == true
+        local fighters_battle = type(game) == "table" and game.battle_fighters == true
+
+        update_clock(clock, now, in_battle)
+
+        if in_battle ~= previous_battle then
+            if in_battle then
+                log("battle gate active (panels=true, fighters=true); environment clock started")
+            else
+                log("battle gate inactive (panels=" .. tostring(panels_battle)
+                    .. ", fighters=" .. tostring(fighters_battle) .. ")")
+            end
+            previous_battle = in_battle
+        end
+
+        if in_battle and not started then
+            log("started at " .. format_time(clock.hour) .. "; weather: " .. weather.current)
+            started = true
+        end
+
+        local phase = time_phase(clock.hour)
+        if phase ~= previous_phase then
+            previous_phase = phase
+            log("time: " .. format_time(clock.hour) .. " (" .. phase .. ")")
+        end
+
+        local changed = update_weather(weather, clock.elapsed_hours)
+        if changed then log("weather changed to " .. WEATHER_LABELS[changed]) end
+
+        local flash, flash_started = update_lightning(lightning, now, weather.current)
+        if flash_started then log("lightning flash") end
+
+        if bt3 and bt3.environment then
+            local accepted = bt3.environment(native_environment_state(
+                clock.hour, phase, weather.current, in_battle, flash
+            ))
+            if not accepted and not publish_failed then
+                log("native environment publication was rejected")
+                publish_failed = true
+            elseif accepted then
+                publish_failed = false
+            end
+        elseif not publish_failed then
+            log("native bt3.environment API is unavailable")
+            publish_failed = true
+        end
+    end,
+
+}

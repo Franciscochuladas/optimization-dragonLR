@@ -13,6 +13,12 @@ layout(location = 1) in vec4 inColor; // 0..255 as floats
 layout(location = 2) in vec4 inUnused;
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec3 vStq;
+layout(location = 2) out vec4 vFogColor;
+layout(location = 3) out vec4 vFogParams;
+layout(location = 4) out vec3 vWorldPos;
+layout(location = 5) out vec3 vWorldNormal;
+layout(location = 6) out vec3 vSunDirection;
+layout(location = 7) out vec4 vSunColor;
 layout(set = 1, binding = 0) uniform U {
     mat4 shadowCam, boneB; // VU memory 0x0C..0x0F
     vec4 scale, texScale;  // x: VU memory 0x10; xy: size of the texture over the size of the buffer it lives in
@@ -22,6 +28,11 @@ layout(set = 1, binding = 0) uniform U {
     vec4 misc;             // x, y: XYOFFSET in pixels, z: depth maximum
     vec4 light2;
     vec4 target;           // x: GS pixels per texel of the target (gs_draw.c target_lowres; 0 = 1)
+    vec4 environment;   // rgb: ambient multiplier; w: enabled
+    vec4 fogColor;       // rgb: scene fog colour
+    vec4 fogRange;       // x/y: view-depth start/end; z: density; w: enabled
+    vec4 sunColor;       // rgb: directional sunlight colour; w: enabled
+    vec4 sunDirection;   // xyz: normalized direction from surface toward light
 } u;
 void main() {
     vec4 p = vec4(inPos.xyz, 1.0);
@@ -35,4 +46,10 @@ void main() {
     if (s.w > 0.0 && u.misc.z > 0.0) gl_Position.z = (floor(s.z / s.w) + 0.5) / u.misc.z * s.w; // (misc.z < 0: BT3_DEPTH_FRAC, depth with its fractions as before)
     vColor = clamp(floor(inColor), 0.0, 255.0) / 255.0;
     vStq = vec3(st * u.texScale.xy, 1.0);
+    vFogColor = vec4(u.fogColor.rgb, 1.0);
+    vFogParams = vec4(u.fogRange.xyz, u.fogRange.w * u.environment.w);
+    vWorldPos = vec3(0.0);
+    vWorldNormal = vec3(0.0);
+    vSunDirection = vec3(0.0);
+    vSunColor = vec4(0.0);
 }

@@ -34,6 +34,7 @@
 #include "../../third_party/lua/lua.h"
 #include "../../third_party/lua/lauxlib.h"
 #include "../../third_party/lua/lualib.h"
+#include "environment.h"
 #include "fight_panels.h"
 #include "mods.h"
 
@@ -772,6 +773,85 @@ static int l_hud_hide_game(lua_State *L) {
     return 0;
 }
 
+/* bt3.environment publishes a local screen-space environment snapshot. */
+static float environment_number(lua_State *L, int table, const char *key, float fallback) {
+    float value;
+    lua_getfield(L, table, key);
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); return fallback; }
+    value = (float)luaL_checknumber(L, -1);
+    lua_pop(L, 1);
+    if (!isfinite(value)) luaL_error(L, "bt3.environment: %s must be finite", key);
+    return value;
+}
+static void environment_rgb(lua_State *L, int table, const char *key, float out[3]) {
+    static const char *const names[] = {"r", "g", "b"};
+    int i;
+    lua_getfield(L, table, key);
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); return; }
+    luaL_checktype(L, -1, LUA_TTABLE);
+    for (i = 0; i < 3; i++) out[i] = environment_number(L, lua_gettop(L), names[i], out[i]);
+    lua_pop(L, 1);
+}
+static void environment_vec3(lua_State *L, int table, const char *key, float out[3]) {
+    static const char *const names[] = {"x", "y", "z"};
+    int i;
+    lua_getfield(L, table, key);
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); return; }
+    luaL_checktype(L, -1, LUA_TTABLE);
+    for (i = 0; i < 3; i++) out[i] = environment_number(L, lua_gettop(L), names[i], out[i]);
+    lua_pop(L, 1);
+}
+static void environment_vec2(lua_State *L, int table, const char *key, float out[2]) {
+    static const char *const names[] = {"x", "y"};
+    int i;
+    lua_getfield(L, table, key);
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); return; }
+    luaL_checktype(L, -1, LUA_TTABLE);
+    for (i = 0; i < 2; i++) out[i] = environment_number(L, lua_gettop(L), names[i], out[i]);
+    lua_pop(L, 1);
+}
+static int l_environment(lua_State *L) {
+    PortEnvironmentState state;
+    int table = lua_absindex(L, 1);
+    const char *weather;
+    luaL_checktype(L, table, LUA_TTABLE);
+    PortEnvironment_Read(&state);
+    state.enabled = 1;
+    state.time_hours = environment_number(L, table, "time", state.time_hours);
+    environment_rgb(L, table, "ambient", state.ambient);
+    environment_rgb(L, table, "sun_color", state.sun_color);
+    environment_vec3(L, table, "sun_direction", state.sun_direction);
+    environment_vec2(L, table, "wind", state.wind);
+    state.weather_intensity = environment_number(L, table, "intensity", state.weather_intensity);
+    lua_getfield(L, table, "enabled");
+    if (!lua_isnil(L, -1)) { luaL_checktype(L, -1, LUA_TBOOLEAN); state.enabled = lua_toboolean(L, -1); }
+    lua_pop(L, 1);
+    lua_getfield(L, table, "fog");
+    if (!lua_isnil(L, -1)) {
+        int fog = lua_absindex(L, -1);
+        luaL_checktype(L, fog, LUA_TTABLE);
+        environment_rgb(L, fog, "color", state.fog_color);
+        state.fog_start = environment_number(L, fog, "start", state.fog_start);
+        state.fog_end = environment_number(L, fog, "finish", state.fog_end);
+        state.fog_density = environment_number(L, fog, "density", state.fog_density);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, table, "weather");
+    if (!lua_isnil(L, -1)) {
+        weather = luaL_checkstring(L, -1);
+        if (strcmp(weather, "clear") == 0) state.weather = PORT_ENV_WEATHER_CLEAR;
+        else if (strcmp(weather, "cloudy") == 0) state.weather = PORT_ENV_WEATHER_CLOUDY;
+        else if (strcmp(weather, "rain") == 0) state.weather = PORT_ENV_WEATHER_RAIN;
+        else if (strcmp(weather, "storm") == 0) state.weather = PORT_ENV_WEATHER_STORM;
+        else if (strcmp(weather, "snow") == 0) state.weather = PORT_ENV_WEATHER_SNOW;
+        else { lua_pop(L, 1); return luaL_error(L, "bt3.environment: unknown weather value"); }
+    }
+    lua_pop(L, 1);
+    if (Port_NetSession() || Port_NetActive()) state.enabled = 0;
+    lua_pushboolean(L, PortEnvironment_Set(&state));
+    return 1;
+}
+
 /* bt3.look{shading = 0..100, rim = 0..100, rim_color = 0xRRGGBBAA, vivid, ambient, energy, energy_light}: how the
    renderer draws the fight's picture this blank (mods.h ModsLook). Asked again every blank, like the shapes: a mod
    switched off or stopped leaves the picture as the game draws it. Fields left out are not changed; with several
@@ -913,6 +993,8 @@ static void push_game(lua_State *L, const FpState *fp, const ModsGame *g) {
         set_num(L, "time", (double)ts.tv_sec + ts.tv_nsec / 1e9);
     }
     set_bool(L, "battle", fp->battle && g->battle);
+    set_bool(L, "battle_panels", fp->battle);
+    set_bool(L, "battle_fighters", g->battle);
     set_bool(L, "hud_shown", fp->gauges);
     set_bool(L, "online", Port_NetSession() || Port_NetActive());
     if (Port_NetSession() || Port_NetActive()) { /* the side this copy plays (1 the host, 2 the one who joined) */
@@ -1252,6 +1334,8 @@ static void open_libs(lua_State *L, int i) {
     lua_setfield(L, -2, "log");
     lua_pushcfunction(L, l_look);
     lua_setfield(L, -2, "look");
+    lua_pushcfunction(L, l_environment);
+    lua_setfield(L, -2, "environment");
     lua_setglobal(L, "bt3");
 }
 
@@ -1362,6 +1446,25 @@ static void load_all(void) {
         if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof(names[0])) {
             continue;
         }
+        /* Extra is a category, not a script itself: load its child modules as Extra/<folder>. */
+        if (strcmp(e->d_name, "Extra") == 0) {
+            char extra_path[512];
+            DIR *extra;
+            struct dirent *child;
+            if (snprintf(extra_path, sizeof(extra_path), "%s/Extra", Mods_Folder()) >= (int)sizeof(extra_path)) {
+                continue;
+            }
+            extra = opendir(extra_path);
+            while (extra != NULL && (child = readdir(extra)) != NULL && n < MODS_MAX) {
+                if (child->d_name[0] == '.' ||
+                    strlen(child->d_name) + sizeof("Extra/") > sizeof(names[0])) {
+                    continue;
+                }
+                snprintf(names[n++], sizeof(names[0]), "Extra/%s", child->d_name);
+            }
+            if (extra != NULL) closedir(extra);
+            continue;
+        }
         snprintf(names[n++], sizeof(names[0]), "%s", e->d_name);
     }
     if (d != NULL) {
@@ -1418,6 +1521,7 @@ void Mods_Tick(void) {
     ModsGame g;
     int i;
 
+    PortEnvironment_Reset(); /* each blank starts neutral; active mods publish from on_frame */
     if (sReload || !sLoaded) {
         sReload = 0;
         load_all();

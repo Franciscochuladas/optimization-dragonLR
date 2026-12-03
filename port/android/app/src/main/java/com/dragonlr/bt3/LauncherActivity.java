@@ -287,6 +287,30 @@ public class LauncherActivity extends Activity {
         File root = getExternalFilesDir(null);
         return root == null ? null : new File(new File(root, "gamedata"), "mods");
     }
+    private boolean installBundledExtraModule(boolean force) {
+        File mods = sharedModsDirectory();
+        if (mods == null) return false;
+        File targetDir = new File(new File(mods, "Extra"), "DragonEnvironment");
+        File target = new File(targetDir, "mod.lua");
+        if (target.isFile() && !force) return true;
+        if (!targetDir.isDirectory() && !targetDir.mkdirs()) {
+            Toast.makeText(this, "No se pudo crear la carpeta Extra.", Toast.LENGTH_LONG).show();
+            return false;
+        }
+        try (InputStream input = getAssets().open("Extra/DragonEnvironment/mod.lua");
+             FileOutputStream output = new FileOutputStream(target, false)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.flush();
+            return target.isFile() && target.length() > 0;
+        } catch (Exception error) {
+            Toast.makeText(this, "No se pudo instalar Dragon Environment: " + error.getMessage(),
+                    Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
+
 
     private File songsDirectory() {
         File root = getExternalFilesDir(null);
@@ -294,7 +318,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void showModsPanel(int section) {
-        if (menuScreen != 5 || currentMenuRoot == null || section < 1 || section > 7) return;
+        if (menuScreen != 5 || currentMenuRoot == null || section < 1 || section > 8) return;
         if (activeSidePanel != null) currentMenuRoot.removeView(activeSidePanel);
         activePanel = section;
         FrameLayout panelRoot = new FrameLayout(this);
@@ -332,9 +356,24 @@ public class LauncherActivity extends Activity {
         content.addView(createPanelText(heading, 23, HIGHLIGHT_COLOR),
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
 
-        addModImportActions(content, section);
+        if (section == 8) {
+            installBundledExtraModule(false);
+            addSettingNote(content, "Dragon Environment v0.3.2");
+            addSettingNote(content, "Ciclo de día y noche, clima dinámico, niebla de profundidad, iluminación solar direccional, partículas 3D con prueba de profundidad y destellos de tormenta.");
+            addSettingNote(content, "Ubicación: gamedata/mods/Extra/DragonEnvironment");
+            addImportAction(content, "INSTALAR / ACTUALIZAR MÓDULO", () -> {
+                if (installBundledExtraModule(true)) {
+                    Toast.makeText(this, "Dragon Environment instalado.", Toast.LENGTH_SHORT).show();
+                    showModsPanel(8);
+                }
+            });
+        } else {
+            addModImportActions(content, section);
+        }
 
-        if (section == 1) {
+        if (section == 8) {
+            addSettingNote(content, "El módulo se carga mediante el sistema de Mods Lua al iniciar el juego. Sus efectos se limitan a combates locales y se desactivan en sesiones en línea.");
+        } else if (section == 1) {
             addSettingNote(content, "Formato aceptado: archivos .lua. El motor carga los scripts Lua y aplica su estado al iniciar el juego. F1 > Mods conserva sus ajustes internos.");
             addSettingNote(content, "Ruta: gamedata/mods");
             addLuaMods(content, sharedModsDirectory());
@@ -426,6 +465,10 @@ public class LauncherActivity extends Activity {
             File mods = sharedModsDirectory();
             return mods == null ? null : new File(mods, "characters");
         }
+        if (section == 8) {
+            File mods = sharedModsDirectory();
+            return mods == null ? null : new File(mods, "Extra");
+        }
         return null;
     }
 
@@ -438,6 +481,7 @@ public class LauncherActivity extends Activity {
             case 5: return "Escenarios";
             case 6: return "Músicas";
             case 7: return "Personajes";
+            case 8: return "Extra";
             default: return "Mods";
         }
     }
@@ -2231,13 +2275,8 @@ public class LauncherActivity extends Activity {
                 && "Avanzado".contentEquals(option.getText())) {
             transitionToAdvancedMenu();
         } else if (menuScreen == 5) {
-            if ("Extra".contentEquals(option.getText())) {
-                if (activeSidePanel != null) {
-                    currentMenuRoot.removeView(activeSidePanel);
-                    activeSidePanel = null;
-                }
-                activePanel = 0;
-            } else if ("Mods Lua".contentEquals(option.getText())) showModsPanel(1);
+            if ("Extra".contentEquals(option.getText())) showModsPanel(8);
+            else if ("Mods Lua".contentEquals(option.getText())) showModsPanel(1);
             else if ("Texturas".contentEquals(option.getText())) showModsPanel(2);
             else if ("Voces".contentEquals(option.getText())) showModsPanel(4);
             else if ("Escenarios".contentEquals(option.getText())) showModsPanel(5);
