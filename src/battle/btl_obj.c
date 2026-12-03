@@ -111,6 +111,10 @@ extern BtlObjDrawList *BtlObjVis_GetListExt(s32 view) __asm__("BtlObjVis_GetList
    which is what ee-gcc does when it merges adjacent bitfield tests. */
 #define FLAG_BITS(p) ((BtlObjFlagBits *)&(p)->flags)
 
+/* Heap-backed reserve resources are staging only. They are copied into the engine's
+   preallocated active buffers when a character change requests the matching files. */
+static u32 sBtlResPreloadBytes;
+
 /* Empty; called by BtlObj_Init. */
 void BtlObj_InitNop(void) {
 }
@@ -1066,7 +1070,8 @@ BtlResSlot *BtlRes_AllocFixed(void) {
     return NULL;
 }
 
-/* Takes a free heap slot. */
+/* Takes a free heap slot. If the pool is full, discard a completed reserve entry first;
+   ordinary object loads therefore retain priority over speculative preloads. */
 BtlResSlot *BtlRes_AllocSlot(void) {
     BtlResSlot *slot = BtlRes_GetWork()->slots;
     s32 i;
@@ -1077,6 +1082,14 @@ BtlResSlot *BtlRes_AllocSlot(void) {
             return slot;
         }
         slot++;
+    }
+    slot = BtlRes_GetWork()->slots;
+    for (i = 0; i < BTL_RES_SLOT_MAX; i++, slot++) {
+        if (slot->flags & BTL_RES_SLOT_PRELOAD_READY) {
+            BtlRes_Free(slot->number);
+            slot->flags = BTL_RES_SLOT_USED;
+            return slot;
+        }
     }
     return NULL;
 }
@@ -1180,6 +1193,7 @@ void BtlRes_Init(s32 prealloc) {
     s32 i;
 
     memset(res, 0, sizeof(BtlResWork));
+    sBtlResPreloadBytes = 0;
     res->prealloc = prealloc;
     if (prealloc != 0) {
         for (i = 0; i < 3; i++) {
@@ -1274,6 +1288,10 @@ void BtlRes_Free(s32 number) {
     }
     slot = BtlRes_FindSlot(number);
     if (slot != NULL) {
+        if (slot->flags & (BTL_RES_SLOT_PRELOAD_PENDING | BTL_RES_SLOT_PRELOAD_READY)) {
+            u32 bytes = (u32)slot->file[0].size + (u32)slot->file[1].size + (u32)slot->file[2].size;
+            sBtlResPreloadBytes = bytes <= sBtlResPreloadBytes ? sBtlResPreloadBytes - bytes : 0;
+        }
         BtlRes_FreeFile(&slot->file[0]);
         BtlRes_FreeFile(&slot->file[1]);
         BtlRes_FreeFile(&slot->file[2]);
@@ -1306,6 +1324,113 @@ BtlResSlot *BtlRes_GetSlot(s32 number) {
     return NULL;
 }
 
+/* Copies a completed reserve entry into the fixed buffers without transferring ownership.
+   This preserves the original spare-buffer lifecycle and lets the normal commit/rebind path run unchanged. */
+static s32 BtlRes_AdoptPreloaded(s32 number, s32 model, s32 anim0, s32 anim1, s32 modelOnly) {
+    BtlResWork *res = BtlRes_GetWork();
+    BtlResSlot *active = BtlRes_GetSlot(number);
+    BtlResSlot *cached = res->slots;
+    s32 i;
+
+    if (active == NULL || res->next == NULL || res->next->buf == NULL ||
+        active->file[1].buf == NULL || active->file[2].buf == NULL) {
+        return 0;
+    }
+    for (i = 0; i < BTL_RES_SLOT_MAX; i++, cached++) {
+        if (!(cached->flags & BTL_RES_SLOT_PRELOAD_READY) || cached->file[0].id != model) {
+            continue;
+        }
+        if (!modelOnly && (cached->file[1].id != anim0 || cached->file[2].id != anim1)) {
+            continue;
+        }
+        if (cached->file[0].buf == NULL || cached->file[0].size <= 0 ||
+            cached->file[0].size > BTL_RES_MODEL_SIZE) {
+            continue;
+        }
+        if (!modelOnly && (cached->file[1].buf == NULL || cached->file[2].buf == NULL ||
+            cached->file[1].size <= 0 || cached->file[1].size > BTL_RES_ANIM0_SIZE ||
+            cached->file[2].size <= 0 || cached->file[2].size > BTL_RES_ANIM1_SIZE)) {
+            continue;
+        }
+
+        memcpy(res->next->buf, cached->file[0].buf, cached->file[0].size);
+        res->next->id = cached->file[0].id;
+        res->next->size = cached->file[0].size;
+        if (!modelOnly) {
+            memcpy(active->file[1].buf, cached->file[1].buf, cached->file[1].size);
+            memcpy(active->file[2].buf, cached->file[2].buf, cached->file[2].size);
+            active->file[1].id = cached->file[1].id;
+            active->file[1].size = cached->file[1].size;
+            active->file[2].id = cached->file[2].id;
+            active->file[2].size = cached->file[2].size;
+        }
+        BtlRes_Free(cached->number);
+        return 1;
+    }
+    return 0;
+}
+
+/* Requests one reserve character. Returns its slot number, -1 when the budget/pool cannot fit it,
+   or -2 when an identical active or already-staged resource set exists. */
+s32 BtlRes_PreloadChara(s32 model, s32 anim0, s32 anim1) {
+    BtlResWork *res = BtlRes_GetWork();
+    BtlResSlot *slot;
+    u32 bytes;
+    s32 modelSize, anim0Size, anim1Size;
+    s32 i, number;
+
+    for (i = 0; i < BTL_RES_FIXED_MAX; i++) {
+        slot = &res->fixed[i];
+        if ((slot->flags & BTL_RES_SLOT_USED) && slot->file[0].id == model &&
+            slot->file[1].id == anim0 && slot->file[2].id == anim1) {
+            return -2;
+        }
+    }
+    for (i = 0; i < BTL_RES_SLOT_MAX; i++) {
+        slot = &res->slots[i];
+        if ((slot->flags & BTL_RES_SLOT_USED) && slot->file[0].id == model &&
+            slot->file[1].id == anim0 && slot->file[2].id == anim1) {
+            return -2;
+        }
+    }
+
+    modelSize = File_GetSize(model);
+    anim0Size = File_GetSize(anim0);
+    anim1Size = File_GetSize(anim1);
+    if (modelSize <= 0 || anim0Size <= 0 || anim1Size <= 0 ||
+        modelSize > BTL_RES_MODEL_SIZE || anim0Size > BTL_RES_ANIM0_SIZE ||
+        anim1Size > BTL_RES_ANIM1_SIZE) {
+        return -1;
+    }
+    bytes = (u32)modelSize + (u32)anim0Size + (u32)anim1Size;
+    if (bytes > BTL_RES_PRELOAD_BUDGET - sBtlResPreloadBytes) {
+        return -1;
+    }
+
+    number = BtlRes_Request(0, model, anim0, anim1);
+    if (number < 0) {
+        return -1;
+    }
+    slot = BtlRes_GetSlot(number);
+    if (slot == NULL) {
+        BtlRes_Free(number);
+        return -1;
+    }
+    slot->flags |= BTL_RES_SLOT_PRELOAD_PENDING;
+    sBtlResPreloadBytes += bytes;
+    return number;
+}
+
+/* Marks a staged character usable after the global asynchronous file queue completes. */
+void BtlRes_PreloadComplete(s32 number) {
+    BtlResSlot *slot = BtlRes_GetSlot(number);
+
+    if (slot != NULL && (slot->flags & BTL_RES_SLOT_PRELOAD_PENDING)) {
+        slot->flags &= ~BTL_RES_SLOT_PRELOAD_PENDING;
+        slot->flags |= BTL_RES_SLOT_PRELOAD_READY;
+    }
+}
+
 /* Character change: queues new files for a fixed slot. The model goes to the spare buffer and is swapped in
    by BtlRes_CommitReload; the animation files are read over the old ones unless only the model changes. */
 void BtlRes_Reload(s32 number, s32 model, s32 anim0, s32 anim1) {
@@ -1319,17 +1444,20 @@ void BtlRes_Reload(s32 number, s32 model, s32 anim0, s32 anim1) {
             if (model != -1 && anim0 == -1) {
                 modelOnly = anim1 == anim0;
             }
-            if (!modelOnly) {
+            if (BtlRes_AdoptPreloaded(number, model, anim0, anim1, modelOnly)) {
+                res->pending = number;
+            } else if (!modelOnly) {
                 BtlRes_SetIds(slot, BTL_RES_ID_KEEP, anim0, anim1);
                 BtlRes_SetFileId(res->next, model);
                 BtlRes_LoadFile(res->next, 0);
                 BtlRes_LoadFile(&slot->file[1], 0);
                 BtlRes_LoadFile(&slot->file[2], 0);
+                res->pending = number;
             } else {
                 BtlRes_SetFileId(res->next, model);
                 BtlRes_LoadFile(res->next, 0);
+                res->pending = number;
             }
-            res->pending = number;
         }
     }
 }
