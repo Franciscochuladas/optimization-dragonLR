@@ -258,7 +258,7 @@ static void environment_particles_append(void) {
     float dt;
     int particleCount, viewCount = 0, i, j, lastWorld = -1, insertAt;
     uint32_t verticesPerView, indicesPerView;
-    int isSnow;
+    int isSnow, glassEnabled, glassSnow, glassCount, particleQuality;
 
     if (sBackend == NULL || !PortEnvironment_Read(&env) || !env.enabled ||
         (env.weather != PORT_ENV_WEATHER_RAIN && env.weather != PORT_ENV_WEATHER_STORM &&
@@ -267,11 +267,18 @@ static void environment_particles_append(void) {
     }
 
     isSnow = env.weather == PORT_ENV_WEATHER_SNOW;
-    /* Keep weather subtle and inexpensive on mobile: rain/storm use a bounded
-       particle budget rather than filling the whole screen with dense streaks. */
+    if (isSnow ? !Port_Setting("snow_particles", 1) : !Port_Setting("rain_particles", 1)) return;
+    glassSnow = isSnow;
+    glassEnabled = Port_Setting(isSnow ? "snow_glass_flakes" : "rain_glass_drops", isSnow ? 0 : 1);
+    glassCount = glassEnabled ? (isSnow ? 8 : ENV_GLASS_DROP_COUNT) : 0;
+    particleQuality = Port_Setting("weather_particle_quality", 100);
+    if (particleQuality < 25) particleQuality = 25;
+    if (particleQuality > 100) particleQuality = 100;
+    /* Thin only visual particles; weather simulation and gameplay remain untouched. */
     particleCount = isSnow ? (int)(32.0f + env.weather_intensity * 40.0f) :
                     env.weather == PORT_ENV_WEATHER_STORM ? (int)(64.0f + env.weather_intensity * 48.0f) :
                     (int)(40.0f + env.weather_intensity * 40.0f);
+    particleCount = particleCount * particleQuality / 100;
     if (particleCount > ENV_PARTICLE_MAX) particleCount = ENV_PARTICLE_MAX;
     if (particleCount < 1) return;
 
@@ -279,7 +286,7 @@ static void environment_particles_append(void) {
     else dt = (float)(now - sEnvParticlesLastNs) / 1000000000.0f;
     sEnvParticlesLastNs = now;
     if (dt > 0.05f) dt = 0.05f;
-    if (!isSnow) {
+    if (glassEnabled) {
         int p;
         if (!sEnvGlassDropsReady) {
             for (p = 0; p < ENV_GLASS_DROP_COUNT; p++) {
@@ -291,10 +298,11 @@ static void environment_particles_append(void) {
             }
             sEnvGlassDropsReady = 1;
         }
-        for (p = 0; p < ENV_GLASS_DROP_COUNT; p++) {
+        for (p = 0; p < glassCount; p++) {
             EnvGlassDrop *drop = &sEnvGlassDrops[p];
-            drop->y += dt * drop->speed * (0.65f + env.weather_intensity * 0.7f);
-            drop->x += dt * env.wind[0] * 0.008f;
+            drop->y += dt * drop->speed * (glassSnow ? 0.22f : (0.65f + env.weather_intensity * 0.7f));
+            drop->x += dt * (env.wind[0] * (glassSnow ? 0.018f : 0.008f)
+                + (glassSnow ? sinf((float)(now / 1000000000ull) * 0.65f + drop->phase) * 0.006f : 0.0f));
             if (drop->y > 1.04f || drop->x < -0.02f || drop->x > 1.02f) {
                 drop->x = 0.03f + env_particle_random() * 0.94f;
                 drop->y = -0.04f - env_particle_random() * 0.35f;
@@ -353,10 +361,10 @@ static void environment_particles_append(void) {
     }
     if (viewCount == 0 || lastWorld < 0) return;
 
-    verticesPerView = (uint32_t)particleCount * 6u + (isSnow ? 0u : ENV_GLASS_DROP_COUNT * 6u);
+    verticesPerView = (uint32_t)particleCount * 6u + (uint32_t)glassCount * 6u;
     indicesPerView = verticesPerView;
     {
-        uint32_t extraDraws = (uint32_t)viewCount * (isSnow ? 1u : 2u);
+        uint32_t extraDraws = (uint32_t)viewCount * (glassEnabled ? 2u : 1u);
         if (gsDrawCount + extraDraws > MAX_DRAWS ||
             gsVuUniCount + extraDraws > MAX_VU_UNIFORMS ||
             gsVuVertCount + verticesPerView * (uint32_t)viewCount > MAX_VU_VERTS ||
@@ -399,9 +407,15 @@ static void environment_particles_append(void) {
                 float skew = isSnow ? 0.0f : env.wind[0] * length * 0.28f;
                 float particleAlpha = isSnow ? alpha : alpha * (0.88f + particle->depth * 0.20f);
                 float *v = &gsVuVerts[(size_t)gsVuVertCount * 12];
-                env_particle_quad(inv, u, v, px - size, py - length * 0.5f,
-                                  px + size + skew, py + length * 0.5f, particle->depth,
-                                  red, green, blue, particleAlpha);
+                if (isSnow) {
+                    /* Snow uses a compact diamond silhouette, not rain-like streaks. */
+                    env_glass_drop_quad(inv, u, v, px, py, size * 1.15f, size * 1.65f,
+                                        particle->depth, red, green, blue, particleAlpha);
+                } else {
+                    env_particle_quad(inv, u, v, px - size, py - length * 0.5f,
+                                      px + size + skew, py + length * 0.5f, particle->depth,
+                                      red, green, blue, particleAlpha);
+                }
                 for (j = 0; j < 6; j++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + (uint32_t)j;
                 gsVuVertCount += 6;
             }
@@ -419,18 +433,20 @@ static void environment_particles_append(void) {
             particleUniforms[i] = *u;
             (void)firstVertex;
         }
-        if (!isSnow) {
+        if (glassEnabled) {
             uint32_t firstIndex = gsVuIdxCount;
             int p;
-            for (p = 0; p < ENV_GLASS_DROP_COUNT; p++) {
+            for (p = 0; p < glassCount; p++) {
                 const EnvGlassDrop *drop = &sEnvGlassDrops[p];
                 float px = (float)x0 + drop->x * (float)width;
                 float py = (float)y0 + drop->y * (float)height;
                 float pulse = 0.82f + 0.18f * sinf(drop->phase + (float)(now / 1000000000.0) * 0.7f);
-                float dropHeight = drop->width * (2.2f + drop->speed * 8.0f);
+                float dropHeight = glassSnow ? drop->width * 1.55f : drop->width * (2.2f + drop->speed * 8.0f);
                 float *v = &gsVuVerts[(size_t)gsVuVertCount * 12];
                 env_glass_drop_quad(inv, u, v, px, py, drop->width, dropHeight, 0.995f,
-                                    224.0f, 232.0f, 238.0f, 42.0f * pulse);
+                                    glassSnow ? 238.0f : 224.0f,
+                                    glassSnow ? 244.0f : 232.0f,
+                                    255.0f, (glassSnow ? 30.0f : 42.0f) * pulse);
                 for (j = 0; j < 6; j++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + (uint32_t)j;
                 gsVuVertCount += 6;
             }
@@ -454,7 +470,7 @@ static void environment_particles_append(void) {
     insertAt = lastWorld + 1;
     if (insertAt < 0 || insertAt > (int)gsDrawCount) return;
     {
-        uint32_t extraDraws = (uint32_t)viewCount * (isSnow ? 1u : 2u);
+        uint32_t extraDraws = (uint32_t)viewCount * (glassEnabled ? 2u : 1u);
         memmove(&gsDraws[insertAt + extraDraws], &gsDraws[insertAt],
                 (gsDrawCount - (uint32_t)insertAt) * sizeof(GsDraw));
         for (i = 0; i < viewCount; i++) {
@@ -463,7 +479,7 @@ static void environment_particles_append(void) {
             gsTargets[particleDraws[i].target].draws++;
             gsTargets[particleDraws[i].target].gen = gGsPageGen[gsTargets[particleDraws[i].target].fbp & 511];
         }
-        if (!isSnow) {
+        if (glassEnabled) {
             for (i = 0; i < viewCount; i++) {
                 gsVuUni[gsVuUniCount++] = glassUniforms[i];
                 gsDraws[insertAt + viewCount + i] = glassDraws[i];

@@ -30,7 +30,7 @@ local CONFIG = {
             rain = 15.0,
             storm = 8.0,
             fog = 0.0,
-            snow = 7.0, -- weather state; particle rendering is not included yet
+            snow = 7.0, -- weather state
         },
     },
 }
@@ -348,6 +348,16 @@ return {
         { id = "day_night", label = "3D day/night lighting", type = "toggle", default = true },
         { id = "weather_enabled", label = "Weather fog response", type = "toggle", default = true },
         { id = "lightning_enabled", label = "Storm lightning flashes", type = "toggle", default = true },
+        { id = "rain_particles", label = "3D rain particles", type = "toggle", default = true,
+          tip = "Rain streaks in the stage. Disable independently from glass effects." },
+        { id = "snow_particles", label = "3D snow particles", type = "toggle", default = true,
+          tip = "Falling snow in the stage. Disable independently from glass effects." },
+        { id = "rain_glass_drops", label = "Rain drops on camera glass", type = "toggle", default = true,
+          tip = "Sparse animated drops on the camera glass." },
+        { id = "snow_glass_flakes", label = "Snow on camera glass", type = "toggle", default = false,
+          tip = "A small number of snowflakes briefly stick to the camera glass." },
+        { id = "weather_particle_quality", label = "Weather particle quality", type = "slider", min = 25, max = 100, step = 5, default = 100,
+          tip = "Limits the number of weather particles for lower-powered devices." },
         { id = "cycle_minutes", label = "Day cycle (minutes)", type = "slider", min = 1, max = 240, step = 1, default = 5 },
         { id = "visual_strength", label = "Environment strength", type = "slider", min = 0, max = 100, step = 5, default = 70 },
     },
