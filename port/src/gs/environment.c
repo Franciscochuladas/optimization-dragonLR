@@ -28,6 +28,7 @@ static void defaults(PortEnvironmentState *out) {
     out->fog_start = 10000.0f;
     out->fog_end = 20000.0f;
     out->weather = PORT_ENV_WEATHER_CLEAR;
+    out->ripple_rate = 100.0f;
 }
 
 static void initialize_locked(void) {
@@ -92,6 +93,7 @@ int PortEnvironment_Set(const PortEnvironmentState *state) {
         next.weather = PORT_ENV_WEATHER_CLEAR;
     }
     next.weather_intensity = clampf(state->weather_intensity, 0.0f, 1.0f, 0.0f);
+    next.ripple_rate = clampf(state->ripple_rate, 0.0f, 100.0f, 100.0f);
     next.wind[0] = clampf(state->wind[0], -1.0f, 1.0f, 0.0f);
     next.wind[1] = clampf(state->wind[1], -1.0f, 1.0f, 0.0f);
 
