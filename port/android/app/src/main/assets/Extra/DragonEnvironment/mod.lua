@@ -24,13 +24,13 @@ local CONFIG = {
         check_interval_hours = 6.0,
         precipitation_cooldown_hours = 24.0,
         probabilities = {
-            sunny = 70.0,
-            partly_cloudy = 0.0,
-            cloudy = 0.0,
-            rain = 15.0,
-            storm = 8.0,
-            fog = 0.0,
-            snow = 7.0, -- weather state
+            sunny = 45.0,
+            partly_cloudy = 15.0,
+            cloudy = 12.0,
+            rain = 14.0,
+            storm = 7.0,
+            fog = 4.0,
+            snow = 3.0, -- weather state
         },
     },
 }
@@ -210,10 +210,10 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
     local weather_enabled = setting("weather_enabled", CONFIG.weather.enabled)
     if not weather_enabled then native_weather, intensity = "clear", 0.0 end
     local fog_density = weather_enabled and (weather_name == "fog" and 1.0
-        or weather_name == "cloudy" and 0.07
-        or weather_name == "rain" and 0.035
-        or weather_name == "storm" and 0.08
-        or weather_name == "snow" and 0.055 or 0.0) or 0.0
+        or weather_name == "cloudy" and 0.24
+        or weather_name == "rain" and 0.52
+        or weather_name == "storm" and 0.78
+        or weather_name == "snow" and 0.34 or 0.0) or 0.0
     local strength = clamp(setting("visual_strength", 70), 0, 100) / 100.0
     if not setting("day_night", true) then
         ambient = { r = 1.0, g = 1.0, b = 1.0 }
@@ -269,16 +269,23 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
         sun_direction = { x = math.cos(sun_angle), y = -math.sin(sun_angle), z = 0.0 },
         fog = {
             color = lightning_strength > 0.0
-                and { r = 0.78, g = 0.84, b = 0.96 }
-                or weather_name == "fog" and { r = 0.56, g = 0.61, b = 0.66 }
-                or { r = 0.62, g = 0.68, b = 0.74 },
-            start = weather_name == "fog" and 12.0 or 120.0,
-            finish = weather_name == "fog" and 180.0 or 900.0,
+                and { r = 0.82, g = 0.87, b = 0.98 }
+                or weather_name == "storm" and { r = 0.48, g = 0.52, b = 0.58 }
+                or weather_name == "snow" and { r = 0.82, g = 0.85, b = 0.90 }
+                or weather_name == "fog" and { r = 0.62, g = 0.66, b = 0.70 }
+                or { r = 0.72, g = 0.74, b = 0.76 },
+            start = weather_name == "fog" and 8.0 or weather_name == "storm" and 28.0
+                or weather_name == "rain" and 48.0 or weather_name == "snow" and 40.0
+                or weather_name == "cloudy" and 80.0 or 120.0,
+            finish = weather_name == "fog" and 180.0 or weather_name == "storm" and 360.0
+                or weather_name == "rain" and 520.0 or weather_name == "snow" and 480.0
+                or weather_name == "cloudy" and 700.0 or 900.0,
             density = fog_density,
         },
         weather = native_weather,
         intensity = intensity,
-        wind = { x = weather_name == "storm" and 0.72 or weather_name == "rain" and 0.28 or 0.08, y = 0.0 },
+        wind = { x = weather_name == "storm" and 0.92 or weather_name == "rain" and 0.42
+            or weather_name == "snow" and 0.16 or weather_name == "cloudy" and 0.08 or 0.04, y = 0.0 },
     }
 end
 

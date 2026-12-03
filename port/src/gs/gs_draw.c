@@ -127,7 +127,7 @@ static GsBackend *sBackend;
 /* Camera-relative weather billboards. Their vertices are reconstructed through the inverse
    stage projection, then submitted through the normal VU4 pipeline so the scene depth buffer
    rejects particles hidden by fighters and scenery. */
-#define ENV_PARTICLE_MAX 224
+#define ENV_PARTICLE_MAX 512
 #define ENV_PARTICLE_VIEWS 4
 typedef struct EnvParticle {
     float x, y, depth, phase;
@@ -275,9 +275,9 @@ static void environment_particles_append(void) {
     if (particleQuality < 25) particleQuality = 25;
     if (particleQuality > 100) particleQuality = 100;
     /* Thin only visual particles; weather simulation and gameplay remain untouched. */
-    particleCount = sceneEnabled ? (isSnow ? (int)(32.0f + env.weather_intensity * 40.0f) :
-                    env.weather == PORT_ENV_WEATHER_STORM ? (int)(64.0f + env.weather_intensity * 48.0f) :
-                    (int)(40.0f + env.weather_intensity * 40.0f)) : 0;
+    particleCount = sceneEnabled ? (isSnow ? (int)(96.0f + env.weather_intensity * 64.0f) :
+                    env.weather == PORT_ENV_WEATHER_STORM ? (int)(280.0f + env.weather_intensity * 160.0f) :
+                    (int)(180.0f + env.weather_intensity * 120.0f)) : 0;
     particleCount = particleCount * particleQuality / 100;
     if (particleCount > ENV_PARTICLE_MAX) particleCount = ENV_PARTICLE_MAX;
     if (particleCount < 1 && !glassEnabled) return;
@@ -323,7 +323,7 @@ static void environment_particles_append(void) {
     }
     for (i = 0; i < particleCount; i++) {
         EnvParticle *p = &sEnvParticles[i];
-        float drift = env.wind[0] * (isSnow ? 0.055f : 0.12f);
+        float drift = env.wind[0] * (isSnow ? 0.085f : 0.24f);
         if (isSnow) {
             p->y += dt * (0.10f + p->depth * 0.16f);
             p->x += dt * (drift + sinf((float)(now / 1000000000.0) * 0.8f + p->phase) * 0.025f);
@@ -380,8 +380,9 @@ static void environment_particles_append(void) {
         int width = (int)ceilf(views[i].scissor[2] / SCALE), height = (int)ceilf(views[i].scissor[3] / SCALE);
         /* Rain is neutral silver-grey, not saturated cyan. Low alpha keeps each
            streak translucent; snow retains its cooler, brighter appearance. */
-        float red = isSnow ? 226.0f : 208.0f, green = isSnow ? 238.0f : 211.0f;
-        float blue = isSnow ? 255.0f : 214.0f, alpha = isSnow ? 112.0f : 46.0f;
+        float red = isSnow ? 232.0f : 218.0f, green = isSnow ? 242.0f : 222.0f;
+        float blue = isSnow ? 255.0f : 228.0f;
+        float alpha = isSnow ? 116.0f : (env.weather == PORT_ENV_WEATHER_STORM ? 52.0f : 42.0f);
         if (width <= 0 || height <= 0 || !env_matrix_inverse(camera->screen, inv)) return;
         *u = *camera;
         u->environment[3] = 0.0f; /* particles retain their own weather colour */
@@ -401,12 +402,12 @@ static void environment_particles_append(void) {
                 float py = (float)y0 + particle->y * (float)height;
                 /* Vary rain streak width/length subtly per particle. The phase is
                    seeded once, so this adds no per-frame random-number work. */
-                float variation = 0.88f + (particle->phase / 6.2831853f) * 0.24f;
-                float size = isSnow ? 1.4f + particle->depth * 2.4f :
-                             (0.30f + particle->depth * 0.34f) * variation;
-                float length = isSnow ? size : (5.0f + particle->depth * 9.0f) * variation;
-                float skew = isSnow ? 0.0f : env.wind[0] * length * 0.28f;
-                float particleAlpha = isSnow ? alpha : alpha * (0.88f + particle->depth * 0.20f);
+                float variation = 0.72f + (particle->phase / 6.2831853f) * 0.56f;
+                float size = isSnow ? 1.2f + particle->depth * 2.8f :
+                             (0.22f + particle->depth * 0.38f) * variation;
+                float length = isSnow ? size : (7.0f + particle->depth * 15.0f) * variation;
+                float skew = isSnow ? 0.0f : env.wind[0] * length * 0.50f;
+                float particleAlpha = isSnow ? alpha : alpha * (0.78f + particle->depth * 0.30f);
                 float *v = &gsVuVerts[(size_t)gsVuVertCount * 12];
                 if (isSnow) {
                     /* Snow uses a compact diamond silhouette, not rain-like streaks. */
