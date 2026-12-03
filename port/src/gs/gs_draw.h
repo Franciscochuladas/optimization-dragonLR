@@ -7,12 +7,10 @@
 #define GS_DRAW_H
 #include <stdint.h>
 
-/* The internal resolution multiplier: BT3_SCALE=1..8 (default 2). Every render target is GS_W x GS_H GS
-   pixels at SCALE times the PS2's resolution, about 9 MB of video memory each at 1x, 36 MB at 2x, 144 MB at
-   4x; a fight uses 7 to 16 of them. Shared: the capture scales coordinates with it, the back ends size
-   their attachments with it. */
+/* Internal resolution in quarter steps. gsScale=4 means 1x, 8 means 2x, and 16 means 4x.
+   BT3_SCALE keeps its legacy integer meaning; BT3_SCALE_Q accepts quarter-step units. */
 extern int gsScale;
-#define SCALE gsScale
+#define SCALE ((float)gsScale / 4.0f)
 #define GS_W 1024
 #define GS_H 1024
 

@@ -376,8 +376,8 @@ static void environment_particles_append(void) {
         Vu0Uniform baseUniform;
         Vu0Uniform *u = &baseUniform;
         float inv[16];
-        int x0 = views[i].scissor[0] / SCALE, y0 = views[i].scissor[1] / SCALE;
-        int width = views[i].scissor[2] / SCALE, height = views[i].scissor[3] / SCALE;
+        int x0 = (int)floorf(views[i].scissor[0] / SCALE), y0 = (int)floorf(views[i].scissor[1] / SCALE);
+        int width = (int)ceilf(views[i].scissor[2] / SCALE), height = (int)ceilf(views[i].scissor[3] / SCALE);
         /* Rain is neutral silver-grey, not saturated cyan. Low alpha keeps each
            streak translucent; snow retains its cooler, brighter appearance. */
         float red = isSnow ? 226.0f : 208.0f, green = isSnow ? 238.0f : 211.0f;
@@ -571,7 +571,7 @@ static int sFullscreen;
 static float sWantAspect;
 static int sDisplaySetting;
 
-int gsScale = 2;
+int gsScale = 8;
 int gsPendingScale;
 GsTex gsWhite;
 GsDraw *gsDraws;
@@ -1300,7 +1300,7 @@ static GsTex texture_get(int ctx) {
     }
     /* Font replacements follow their settings and resolution. A new label catalog also refreshes cached Battle
        texture identities when the artwork is still on "Original". */
-    gen ^= MenuText_TexKey((int)tw, (int)th, bits <= 8, (int)tbp, (int)cbp, MenuText_RasterScale(SCALE));
+    gen ^= MenuText_TexKey((int)tw, (int)th, bits <= 8, (int)tbp, (int)cbp, MenuText_RasterScale((int)ceilf(SCALE)));
     gen ^= bits <= 8 ? MenuLabels_ArtKey() : 0; /* the chosen language's menu art ready: decoded again */
     int toonSharp = sToonWanted ? Mods_Look()->shading : 0; /* (a fighter's shading ramp, redrawn: its own copy) */
     if (toonSharp > 0) { gen ^= 0x70017000u + (uint32_t)toonSharp * 0x9E3779B1u; }
@@ -1426,7 +1426,7 @@ static GsTex texture_get(int ctx) {
     if (!replaced && px != NULL) {
         int mw, mh;
         uint64_t font_t0 = gpu_now();
-        int textScale = MenuText_RasterScale(SCALE);
+        int textScale = MenuText_RasterScale((int)ceilf(SCALE));
         uint8_t *text = MenuText_RenderGlyphs((uint8_t *)px, (int)tw, (int)th, (int)tbp, (int)cbp, textScale, &mw, &mh);
         sharedText = text != NULL;
         if (text == NULL) { text = MenuText_Render((uint8_t *)px, (int)tw, (int)th, bits <= 8, textScale, &mw, &mh); }
@@ -1767,10 +1767,10 @@ static void depth_clut(int ctx) {
     d.pipeline = pipeline_get(ctx, 0, 4, 0);
     d.blendc = (float)((gGs.alpha[ctx] >> 32) & 0xFF) / 128.0f;
     d.misc[0] = ((gGs.zbuf[ctx] >> 24) & 15) == 0 ? 4294967295.0f : ((gGs.zbuf[ctx] >> 24) & 15) == 1 ? 16777215.0f : 65535.0f;
-    d.scissor[0] = (int)(sc & 0x7FF) * SCALE;
-    d.scissor[1] = (int)((sc >> 32) & 0x7FF) * SCALE;
-    d.scissor[2] = ((int)((sc >> 16) & 0x7FF) + 1) * SCALE - d.scissor[0];
-    d.scissor[3] = ((int)((sc >> 48) & 0x7FF) + 1) * SCALE - d.scissor[1];
+    d.scissor[0] = (int)floorf((float)(sc & 0x7FF) * SCALE);
+    d.scissor[1] = (int)floorf((float)((sc >> 32) & 0x7FF) * SCALE);
+    d.scissor[2] = (int)ceilf((float)(((sc >> 16) & 0x7FF) + 1) * SCALE) - d.scissor[0];
+    d.scissor[3] = (int)ceilf((float)(((sc >> 48) & 0x7FF) + 1) * SCALE) - d.scissor[1];
     if (last != NULL && last->native == 3 && last->tex == d.tex && last->target == d.target && last->pipeline == d.pipeline && last->src == d.src) {
         return; /* the next strip of the same pass */
     }
@@ -1977,11 +1977,11 @@ static int draw_state(int ctx, int topo, int sprite, int vu, GsDraw *d, float *u
     d->misc[2] = (float)(gGs.fba[ctx] & 1);
     d->blendc = (float)((gGs.alpha[ctx] >> 32) & 0xFF) / 128.0f;
     {
-        int ts = lowres_now(d->target) ? 1 : SCALE; /* (a work buffer at the PS2's resolution: target_lowres) */
-        d->scissor[0] = (int)(sc & 0x7FF) * ts;
-        d->scissor[1] = (int)((sc >> 32) & 0x7FF) * ts;
-        d->scissor[2] = ((int)((sc >> 16) & 0x7FF) + 1) * ts - d->scissor[0];
-        d->scissor[3] = ((int)((sc >> 48) & 0x7FF) + 1) * ts - d->scissor[1];
+        float ts = lowres_now(d->target) ? 1.0f : SCALE;
+        d->scissor[0] = (int)floorf((float)(sc & 0x7FF) * ts);
+        d->scissor[1] = (int)floorf((float)((sc >> 32) & 0x7FF) * ts);
+        d->scissor[2] = (int)ceilf((float)(((sc >> 16) & 0x7FF) + 1) * ts) - d->scissor[0];
+        d->scissor[3] = (int)ceilf((float)(((sc >> 48) & 0x7FF) + 1) * ts) - d->scissor[1];
     }
     return 1;
 }
@@ -2975,10 +2975,10 @@ void GsGpu_Native(int effect) {
     if (d.target < 0) {
         return;
     }
-    d.scissor[0] = (int)(sc & 0x7FF) * SCALE;
-    d.scissor[1] = (int)((sc >> 32) & 0x7FF) * SCALE;
-    d.scissor[2] = ((int)((sc >> 16) & 0x7FF) + 1) * SCALE - d.scissor[0];
-    d.scissor[3] = ((int)((sc >> 48) & 0x7FF) + 1) * SCALE - d.scissor[1];
+    d.scissor[0] = (int)floorf((float)(sc & 0x7FF) * SCALE);
+    d.scissor[1] = (int)floorf((float)((sc >> 32) & 0x7FF) * SCALE);
+    d.scissor[2] = (int)ceilf((float)(((sc >> 16) & 0x7FF) + 1) * SCALE) - d.scissor[0];
+    d.scissor[3] = (int)ceilf((float)(((sc >> 48) & 0x7FF) + 1) * SCALE) - d.scissor[1];
     gsDraws[gsDrawCount++] = d;
 }
 
@@ -2993,7 +2993,7 @@ static void scale_apply(void) {
     gsPendingScale = 0;
     sBackend->scaleChanged();
     gsTargetCount = 0;
-    fprintf(stderr, "bt3: internal resolution %dx (%d x %d)\n", gsScale, 512 * gsScale, 448 * gsScale);
+    fprintf(stderr, "bt3: internal resolution %.2fx (%d x %d)\n", SCALE, (int)(512 * SCALE), (int)(448 * SCALE));
 }
 
 /* The list of menu labels is made in a thread at start when it is not there (menu_labels.c, menu_text.c). What it
@@ -3064,7 +3064,7 @@ SDL_Window *GsDraw_WindowCreate(int opengl) {
     if (sWindow != NULL && !sFullscreen) {
         SDL_SetWindowSize(sWindow, (int)((float)h * want + 0.5f), h); /* (the height BT3_WINDOW asked for, at the picture's shape) */
     }
-    fprintf(stderr, "bt3: internal resolution %dx (%d x %d)\n", gsScale, 512 * gsScale, 448 * gsScale);
+    fprintf(stderr, "bt3: internal resolution %.2fx (%d x %d)\n", SCALE, (int)(512 * SCALE), (int)(448 * SCALE));
     return sWindow;
 }
 
@@ -3134,7 +3134,7 @@ void GsGpu_SetSettings(const PortVideo *v) {
     PortVideo now;
     GsGpu_GetSettings(&now);
     if (v->scale != now.scale) {
-        gsPendingScale = v->scale < 1 ? 1 : v->scale > 8 ? 8 : v->scale; /* applied between two frames */
+        gsPendingScale = v->scale < 4 ? 4 : v->scale > 16 ? 16 : v->scale; /* quarter steps, applied between frames */
     }
     if (v->aspectMilli != now.aspectMilli) {
         Port_SetAspectMilli(v->aspectMilli);
@@ -3176,7 +3176,8 @@ void GsGpu_SetSettings(const PortVideo *v) {
     sSmooth2d = v->smooth2d != 0;
     Port_SettingSave("smooth_2d", sSmooth2d);
     Port_SettingSave("texture_pack", sTexPackOn);
-    Port_SettingSave("scale", gsPendingScale ? gsPendingScale : gsScale);
+    Port_SettingSave("scale_q", gsPendingScale ? gsPendingScale : gsScale);
+    Port_SettingSave("scale", (gsPendingScale ? gsPendingScale : gsScale) / 4);
     Port_SettingSave("aspect_milli", Port_AspectMilli());
     Port_SettingSave("fullscreen", sFullscreen);
     Port_SettingSave("fx_off", (int)gsFxOff);
@@ -3196,8 +3197,15 @@ int GsGpu_Init(void) {
     const char *api = getenv("BT3_GPU_API");
     GsBackend *sb;
 
-    gsScale = getenv("BT3_SCALE") != NULL ? atoi(getenv("BT3_SCALE")) : Port_Setting("scale", 1);
-    gsScale = gsScale < 1 ? 1 : gsScale > 8 ? 8 : gsScale;
+    if (getenv("BT3_SCALE_Q") != NULL) {
+        gsScale = atoi(getenv("BT3_SCALE_Q"));
+    } else if (getenv("BT3_SCALE") != NULL) {
+        gsScale = atoi(getenv("BT3_SCALE")) * 4; /* legacy whole-number override */
+    } else {
+        int savedQuarterScale = Port_Setting("scale_q", 0);
+        gsScale = savedQuarterScale != 0 ? savedQuarterScale : Port_Setting("scale", 1) * 4;
+    }
+    gsScale = gsScale < 4 ? 4 : gsScale > 16 ? 16 : gsScale;
     gsPendingScale = 0;
     gsVerts = malloc(MAX_VERTS * sizeof(Vtx));
     gsVuVerts = malloc(MAX_VU_VERTS * 48);

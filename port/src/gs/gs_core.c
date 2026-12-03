@@ -625,7 +625,7 @@ static uint8_t sVtxSeam[3];
 static void seam_widen(Vertex *t) {
     extern int gsScale;
     float cx = (t[0].x + t[1].x + t[2].x) / 3.0f, cy = (t[0].y + t[1].y + t[2].y) / 3.0f;
-    float d = 0.5f / (float)(gsScale > 0 ? gsScale : 1);
+    float d = 0.5f / ((float)(gsScale > 0 ? gsScale : 4) / 4.0f);
     int i;
     for (i = 0; i < 3; i++) {
         float dx = t[i].x - cx, dy = t[i].y - cy, len = sqrtf(dx * dx + dy * dy);

@@ -1096,7 +1096,7 @@ static int clear_draw(const GsDraw *d, float *depth) {
    picture of 1024 x 896. 0 = no pass reads it: then the whole buffer, as before (BT3_AUX_COPY_WHOLE=1: always). */
 static int aux_region(uint32_t k, int *rx, int *ry, int *rw, int *rh) {
     static int whole = -1;
-    int W = GS_W * SCALE, H = GS_H * SCALE, m = 8 + 2 * SCALE, x0 = W, y0 = H, x1 = 0, y1 = 0, any = 0;
+    int W = (int)(GS_W * SCALE), H = (int)(GS_H * SCALE), m = 8 + (int)ceilf(2.0f * SCALE), x0 = W, y0 = H, x1 = 0, y1 = 0, any = 0;
     uint32_t i;
 
     if (whole < 0) { whole = getenv("BT3_AUX_COPY_WHOLE") != NULL; }
@@ -1201,8 +1201,9 @@ static void aux_plan(void) {
                 if (v->y > by1) { by1 = v->y; }
             }
             if (d->count > 0 && bx0 > -1e6f && bx1 < 1e6f && by0 > -1e6f && by1 < 1e6f) {
-                int b0 = (int)floorf(bx0 * (float)SCALE) - SCALE, c0 = (int)floorf(by0 * (float)SCALE) - SCALE;
-                int b1 = (int)ceilf(bx1 * (float)SCALE) + SCALE, c1 = (int)ceilf(by1 * (float)SCALE) + SCALE;
+                int margin = (int)ceilf(SCALE);
+                int b0 = (int)floorf(bx0 * SCALE) - margin, c0 = (int)floorf(by0 * SCALE) - margin;
+                int b1 = (int)ceilf(bx1 * SCALE) + margin, c1 = (int)ceilf(by1 * SCALE) + margin;
                 if (b0 > x0) { x0 = b0; }
                 if (c0 > y0) { y0 = c0; }
                 if (b1 < x1) { x1 = b1; }
@@ -1764,7 +1765,7 @@ static void vk_frame_end(void) {
                         SDL_FColor k;
                         /* a level where the picture (512 x 448 GS pixels of the 1024 x 1024 buffer) is ~8 texels across */
                         float lod[4] = {6.0f, 512.0f / (float)GS_W, 448.0f / (float)GS_H, 0.0f};
-                        for (Uint32 sc3 = SCALE; sc3 > 1; sc3 >>= 1) { lod[0] += 1.0f; }
+                        for (float sc3 = SCALE; sc3 > 1.0f; sc3 *= 0.5f) { lod[0] += 1.0f; }
                         SDL_zero(bt);
                         bt.texture = sBalance;
                         bt.load_op = sBalanceFresh ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
@@ -2468,7 +2469,7 @@ static int vk_target_read(int i, uint8_t *rgba) {
     if (px != NULL) {
         for (y = 0; y < 448; y++) {
             for (x = 0; x < 512; x++) {
-                memcpy(rgba + (y * 512 + x) * 4, px + ((size_t)(y * SCALE + SCALE / 2) * w + x * SCALE + SCALE / 2) * 4, 4);
+                memcpy(rgba + (y * 512 + x) * 4, px + ((size_t)((y + 0.5f) * SCALE) * w + (size_t)((x + 0.5f) * SCALE)) * 4, 4);
             }
         }
         SDL_UnmapGPUTransferBuffer(sDev, tb);

@@ -1317,15 +1317,23 @@ static void video_tab(PortVideo &v) {
     char label[64];
     int best = 0, count = 0;
 
-    snprintf(label, sizeof(label), "%dx  (%d x %d)", v.scale, 512 * v.scale, 448 * v.scale);
+    if (v.scale % 4 == 0) {
+        snprintf(label, sizeof(label), "%dx  (%d x %d)", v.scale / 4, 512 * v.scale / 4, 448 * v.scale / 4);
+    } else {
+        snprintf(label, sizeof(label), "%.2fx  (%d x %d)", (float)v.scale / 4.0f, 512 * v.scale / 4, 448 * v.scale / 4);
+    }
     if (ImGui::BeginCombo("Internal resolution", label)) {
-        for (int n = 1; n <= 8; n++) {
-            snprintf(label, sizeof(label), "%dx  (%d x %d)", n, 512 * n, 448 * n);
-            if (ImGui::Selectable(label, n == v.scale)) { v.scale = n; }
+        for (int q = 4; q <= 16; q++) {
+            if (q % 4 == 0) {
+                snprintf(label, sizeof(label), "%dx  (%d x %d)", q / 4, 512 * q / 4, 448 * q / 4);
+            } else {
+                snprintf(label, sizeof(label), "%.2fx  (%d x %d)", (float)q / 4.0f, 512 * q / 4, 448 * q / 4);
+            }
+            if (ImGui::Selectable(label, q == v.scale)) { v.scale = q; }
         }
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("How finely the game is drawn. 1x is the PlayStation 2's own resolution.\nHigher is sharper and uses more video memory.");
+    ImGui::SetItemTooltip("How finely the game is drawn. 1x is the PlayStation 2's own resolution.\nQuarter-step scales from 1x to 4x are available; higher scales use more video memory.");
     for (int i = 1; i < (int)(sizeof(aspects) / sizeof(aspects[0])); i++) {
         if (abs(aspects[i].milli - v.aspectMilli) < abs(aspects[best].milli - v.aspectMilli)) { best = i; }
     }

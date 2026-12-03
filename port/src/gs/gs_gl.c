@@ -1241,7 +1241,7 @@ static int gl_target_read(int i, uint8_t *rgba) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     for (y = 0; y < 448; y++) { /* (rows come back in texture order: the first is the scene's top) */
         for (x = 0; x < 512; x++) {
-            memcpy(rgba + (y * 512 + x) * 4, px + ((size_t)(y * SCALE + SCALE / 2) * w + x * SCALE + SCALE / 2) * 4, 4);
+            memcpy(rgba + (y * 512 + x) * 4, px + ((size_t)((y + 0.5f) * SCALE) * w + (size_t)((x + 0.5f) * SCALE)) * 4, 4);
         }
     }
     free(px);
