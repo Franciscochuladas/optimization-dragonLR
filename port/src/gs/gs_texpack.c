@@ -510,8 +510,10 @@ static void cache_write(const char *cachePath, const TexPackImage *img) {
     uint32_t level;
     FILE *fp;
     if (total == 0 || total > TEXPACK_CACHE_LIMIT ||
-        img->levels <= 0 || img->levels > TEXPACK_MAX_LEVELS ||
-        SDL_CreateDirectory("texture_cache") == 0) {
+        img->levels <= 0 || img->levels > TEXPACK_MAX_LEVELS) {
+        return;
+    }
+    if (!SDL_CreateDirectory("texture_cache")) {
         /* SDL_CreateDirectory may report that the directory already exists. */
         SDL_PathInfo info;
         if (!SDL_GetPathInfo("texture_cache", &info) || info.type != SDL_PATHTYPE_DIRECTORY) return;
