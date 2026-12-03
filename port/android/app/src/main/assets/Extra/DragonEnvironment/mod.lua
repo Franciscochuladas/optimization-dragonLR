@@ -312,6 +312,7 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
         },
         weather = native_weather,
         intensity = intensity,
+        ripple_rate = clamp(setting("rain_ripple_rate", 100), 0, 100),
         wind = { x = weather_name == "storm" and 0.92 or weather_name == "rain" and 0.42
             or weather_name == "snow" and 0.16 or weather_name == "cloudy" and 0.08 or 0.04, y = 0.0 },
     }
@@ -442,6 +443,8 @@ return {
         { id = "rain_volume", label = "Rain ambience volume", type = "slider", min = 0, max = 100, step = 5, default = 100,
           tip = "Adjusts the rain loop volume in both rain and storm weather." },
         { id = "lightning_enabled", label = "Storm lightning flashes", type = "toggle", default = true },
+        { id = "rain_ripple_rate", label = "Ground rain ripple rate", type = "slider", min = 0, max = 100, step = 1, default = 100,
+          tip = "Keeps 3D ground impacts active during rain and storms. Reduce the spawn rate for lower-powered devices; 0 stops new impacts." },
         { id = "rain_particles", label = "3D rain particles", type = "toggle", default = true,
           tip = "Rain streaks in the stage. Disable independently from glass effects." },
         { id = "snow_particles", label = "3D snow particles", type = "toggle", default = true,
