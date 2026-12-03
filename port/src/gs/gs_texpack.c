@@ -669,7 +669,7 @@ static int get(int id, TexPackImage *img, int pin) {
     e->used = ++sTick;
     if (e->state == 0 && sSync) {
         TexPackImage read;
-        int ok = load(e->path, &read);
+        int ok = load_cached(e->path, &read);
         store((uint32_t)id, ok, &read);
     } else if (e->state == 0 && sHead - sTail < QUEUE) {
         sQueue[sHead++ & (QUEUE - 1)] = (uint32_t)id;
