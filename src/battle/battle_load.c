@@ -519,7 +519,8 @@ s32 BtlLoad_StepPreload(BtlJob *job) {
         chara = BattleSide_GetMemberChara(job->side, member);
         costume = BattleSide_GetMemberCostume(job->side, member);
         variant = BattleSide_GetMemberVariant(job->side, member);
-        if (chara < 0) {
+        /* IDs >= 0x100 are extra object resources, not standard roster fighter packages. */
+        if (chara < 0 || chara >= 0x100) {
             continue;
         }
         model = chara * 10 + costume + (variant != 0 ? BTL_FILE_CHARA + 4 : BTL_FILE_CHARA);
