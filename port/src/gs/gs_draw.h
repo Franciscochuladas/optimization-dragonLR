@@ -7,7 +7,7 @@
 #define GS_DRAW_H
 #include <stdint.h>
 
-/* Internal resolution in quarter steps. gsScale=4 means 1x, 8 means 2x, and 16 means 4x.
+/* Internal resolution in quarter steps. gsScale=1 means 0.25x, 4 means 1x, 8 means 2x, and 16 means 4x.
    BT3_SCALE keeps its legacy integer meaning; BT3_SCALE_Q accepts quarter-step units. */
 extern int gsScale;
 #define SCALE ((float)gsScale / 4.0f)

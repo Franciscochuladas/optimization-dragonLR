@@ -3134,7 +3134,7 @@ void GsGpu_SetSettings(const PortVideo *v) {
     PortVideo now;
     GsGpu_GetSettings(&now);
     if (v->scale != now.scale) {
-        gsPendingScale = v->scale < 4 ? 4 : v->scale > 16 ? 16 : v->scale; /* quarter steps, applied between frames */
+        gsPendingScale = v->scale < 1 ? 1 : v->scale > 16 ? 16 : v->scale; /* quarter steps, 0.25x..4x, applied between frames */
     }
     if (v->aspectMilli != now.aspectMilli) {
         Port_SetAspectMilli(v->aspectMilli);
@@ -3205,7 +3205,7 @@ int GsGpu_Init(void) {
         int savedQuarterScale = Port_Setting("scale_q", 0);
         gsScale = savedQuarterScale != 0 ? savedQuarterScale : Port_Setting("scale", 1) * 4;
     }
-    gsScale = gsScale < 4 ? 4 : gsScale > 16 ? 16 : gsScale;
+    gsScale = gsScale < 1 ? 1 : gsScale > 16 ? 16 : gsScale;
     gsPendingScale = 0;
     gsVerts = malloc(MAX_VERTS * sizeof(Vtx));
     gsVuVerts = malloc(MAX_VU_VERTS * 48);
