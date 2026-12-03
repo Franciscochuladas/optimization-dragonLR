@@ -312,6 +312,8 @@ return {
     description = "Battle-only day/night lighting, directional sunlight, depth fog, weather particles and storm flashes.",
 
     settings = {
+        { id = "freeze_environment", label = "Freeze time and weather", type = "toggle", default = false,
+          tip = "Keeps the current time and weather fixed until you turn this off." },
         { id = "control_mode", label = "Time and weather control", type = "choice",
           choices = { "Dynamic", "Manual" }, default = 1,
           tip = "Dynamic changes the environment automatically. Manual lets you choose the hour and weather." },
@@ -335,8 +337,15 @@ return {
 
         -- The settings panel exposes time and weather independently. Keep the automatic
         -- simulation intact in Dynamic mode; Manual mode pins each selected value.
+        local frozen = setting("freeze_environment", false) == true
         CONFIG.mode = setting("control_mode", 1) == 2 and "manual" or "dynamic"
-        if CONFIG.mode == "manual" then
+        if frozen then
+            -- Freeze the current snapshot: discard elapsed wall time so unfreezing
+            -- never causes a jump, and stop weather rolls and storm flashes.
+            clock.last_time = now
+            lightning.next_at = nil
+            lightning.started_at = nil
+        elseif CONFIG.mode == "manual" then
             clock.hour = valid_hour(setting("manual_hour", CONFIG.start_hour))
             local selected_weather = WEATHER_ORDER[math.floor(clamp(setting("manual_weather", 1), 1, #WEATHER_ORDER))]
             if selected_weather then weather.current = selected_weather end
@@ -367,10 +376,13 @@ return {
             log("time: " .. format_time(clock.hour) .. " (" .. phase .. ")")
         end
 
-        local changed = update_weather(weather, clock.elapsed_hours)
+        local changed = not frozen and update_weather(weather, clock.elapsed_hours) or nil
         if changed then log("weather changed to " .. WEATHER_LABELS[changed]) end
 
-        local flash, flash_started = update_lightning(lightning, now, weather.current)
+        local flash, flash_started = 0.0, false
+        if not frozen then
+            flash, flash_started = update_lightning(lightning, now, weather.current)
+        end
         if flash_started then log("lightning flash") end
 
         if bt3 and bt3.environment then
