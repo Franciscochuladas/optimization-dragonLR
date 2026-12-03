@@ -78,15 +78,15 @@ end
 
 local function time_phase(hour)
     hour = valid_hour(hour)
-    -- Five-minute cycle: day 1:30, afternoon 1:00, night 1:30, dawn 1:00.
-    -- 06:00-13:12 = day; 13:12-16:00 = afternoon; 16:00-18:00 = dusk;
-    -- 18:00-01:12 = night; 01:12-06:00 = dawn.
-    if hour >= 18.0 or hour < 1.2 then return "night"
+    -- Lighting changes continuously; these labels only identify the current
+    -- broad part of the day and never trigger abrupt color or brightness swaps.
+    if hour >= 22.0 or hour < 4.0 then return "midnight"
     elseif hour < 6.0 then return "dawn"
-    elseif hour < 13.2 then return "day"
+    elseif hour < 13.0 then return "day"
     elseif hour < 16.0 then return "afternoon"
+    elseif hour < 18.0 then return "dusk"
     end
-    return "dusk"
+    return "night"
 end
 
 local function new_clock()
@@ -180,22 +180,29 @@ local function log(message)
     if bt3 and bt3.log then bt3.log("[Dragon Environment] " .. message) end
 end
 
--- Continuous 24-hour color curve. Each keyframe defines the ambient and
--- sunlight tint; smooth interpolation avoids visible jumps at phase boundaries.
+-- Continuous 24-hour color curve. Keyframes describe the ambient and sunlight
+-- tint only; phase labels never cause discrete lighting changes.
 local LIGHTING_KEYS = {
-    { hour = 0.0,  ambient = { r = 0.24, g = 0.29, b = 0.46 }, sun = { r = 0.30, g = 0.39, b = 0.66 } },
+    -- Midnight: deep blue ambience that stays readable, with no hard night switch.
+    { hour = 0.0,  ambient = { r = 0.22, g = 0.27, b = 0.44 }, sun = { r = 0.28, g = 0.36, b = 0.62 } },
+    { hour = 2.0,  ambient = { r = 0.22, g = 0.27, b = 0.44 }, sun = { r = 0.28, g = 0.36, b = 0.62 } },
     { hour = 3.5,  ambient = { r = 0.25, g = 0.30, b = 0.48 }, sun = { r = 0.30, g = 0.39, b = 0.66 } },
+    -- Dawn: cool violet gradually warms into pink and soft orange.
     { hour = 4.5,  ambient = { r = 0.34, g = 0.37, b = 0.55 }, sun = { r = 0.48, g = 0.48, b = 0.70 } },
     { hour = 5.5,  ambient = { r = 0.60, g = 0.46, b = 0.55 }, sun = { r = 0.92, g = 0.48, b = 0.42 } },
     { hour = 6.5,  ambient = { r = 0.82, g = 0.60, b = 0.54 }, sun = { r = 1.00, g = 0.60, b = 0.40 } },
+    -- Morning and midday: the warm sunrise fades into neutral daylight.
     { hour = 8.0,  ambient = { r = 0.96, g = 0.88, b = 0.78 }, sun = { r = 1.00, g = 0.84, b = 0.66 } },
     { hour = 11.5, ambient = { r = 1.00, g = 1.00, b = 0.96 }, sun = { r = 1.00, g = 0.98, b = 0.90 } },
     { hour = 14.0, ambient = { r = 1.00, g = 0.97, b = 0.88 }, sun = { r = 1.00, g = 0.91, b = 0.76 } },
+    -- Afternoon and sunset: daylight slowly gains gold, amber, then rose tones.
     { hour = 16.0, ambient = { r = 0.98, g = 0.83, b = 0.70 }, sun = { r = 1.00, g = 0.73, b = 0.48 } },
     { hour = 17.5, ambient = { r = 0.82, g = 0.55, b = 0.52 }, sun = { r = 1.00, g = 0.47, b = 0.30 } },
     { hour = 18.5, ambient = { r = 0.55, g = 0.39, b = 0.53 }, sun = { r = 0.80, g = 0.38, b = 0.40 } },
+    -- Night gradually cools from the sunset colors into the midnight blue.
     { hour = 20.0, ambient = { r = 0.31, g = 0.34, b = 0.52 }, sun = { r = 0.42, g = 0.45, b = 0.70 } },
-    { hour = 24.0, ambient = { r = 0.24, g = 0.29, b = 0.46 }, sun = { r = 0.30, g = 0.39, b = 0.66 } },
+    { hour = 22.0, ambient = { r = 0.25, g = 0.30, b = 0.47 }, sun = { r = 0.31, g = 0.39, b = 0.64 } },
+    { hour = 24.0, ambient = { r = 0.22, g = 0.27, b = 0.44 }, sun = { r = 0.28, g = 0.36, b = 0.62 } },
 }
 
 local function mix_color(a, b, t)
@@ -218,8 +225,9 @@ local function lighting_at_hour(hour)
 
     local span = math.max(0.001, right.hour - left.hour)
     local t = clamp((hour - left.hour) / span, 0.0, 1.0)
-    -- Smoothstep gives gradual color acceleration/deceleration between keys.
-    t = t * t * (3.0 - 2.0 * t)
+    -- Smootherstep eases both the start and end of each interval, avoiding
+    -- abrupt color/brightness ramps as the clock crosses a phase boundary.
+    t = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
     return mix_color(left.ambient, right.ambient, t),
         mix_color(left.sun, right.sun, t)
 end
