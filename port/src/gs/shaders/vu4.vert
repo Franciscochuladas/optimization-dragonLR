@@ -18,6 +18,7 @@ layout(location = 4) out vec3 vWorldPos;
 layout(location = 5) out vec3 vWorldNormal;
 layout(location = 6) out vec3 vSunDirection;
 layout(location = 7) out vec4 vSunColor;
+layout(location = 8) flat out int vShadowPass;
 layout(set = 1, binding = 0) uniform U {
     mat4 boneA, boneB;
     vec4 pivotA, pivotB;
@@ -34,6 +35,7 @@ layout(set = 1, binding = 0) uniform U {
     vec4 sunDirection;   // xyz: normalized direction from surface toward light
 } u;
 void main() {
+    vShadowPass = 0;
     vec4 s = u.screen * inPos;
     float tx = u.target.x > 0.0 ? 512.0 * u.target.x : 512.0; // (a work buffer at the PS2's resolution: its corner)
     gl_Position = vec4((s.x - u.misc.x * s.w) / tx - s.w, s.w - (s.y - u.misc.y * s.w) / tx, s.z / abs(u.misc.z), s.w);
@@ -44,7 +46,7 @@ void main() {
     vColor = clamp(floor(inColor), 0.0, 255.0) / 255.0;
     if (u.environment.w > 0.5) vColor.rgb *= u.environment.rgb;
     vStq = vec3(inSt.xy, 1.0);
-    vFogColor = vec4(u.fogColor.rgb, 1.0);
+    vFogColor = u.fogColor;
     vFogParams = vec4(u.fogRange.xyz, u.fogRange.w * u.environment.w);
     vWorldPos = inPos.xyz;
     vWorldNormal = vec3(0.0);

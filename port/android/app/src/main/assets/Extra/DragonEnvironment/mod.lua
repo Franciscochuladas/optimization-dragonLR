@@ -224,6 +224,19 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
             b = 1.0 + (ambient.b - 1.0) * strength,
         }
     end
+
+    -- Overcast weather hides direct sunlight and cools/dims the whole scene,
+    -- including sky geometry, without changing the in-game clock.
+    local overcast = weather_name == "cloudy" or weather_name == "rain"
+        or weather_name == "storm" or weather_name == "snow"
+    if overcast then
+        ambient = {
+            r = ambient.r * 0.82,
+            g = ambient.g * 0.84,
+            b = ambient.b * 0.88,
+        }
+        sun = { r = 0.0, g = 0.0, b = 0.0 }
+    end
     fog_density = fog_density * strength
 
     -- A storm flash is a short scene-wide light pulse, not a screen overlay.

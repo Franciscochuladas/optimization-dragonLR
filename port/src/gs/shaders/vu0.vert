@@ -19,6 +19,7 @@ layout(location = 4) out vec3 vWorldPos;
 layout(location = 5) out vec3 vWorldNormal;
 layout(location = 6) out vec3 vSunDirection;
 layout(location = 7) out vec4 vSunColor;
+layout(location = 8) flat out int vShadowPass;
 layout(set = 1, binding = 0) uniform U {
     mat4 boneA, boneB;   // VU memory 0..3, 4..7
     vec4 pivotA, pivotB; // 8, 9
@@ -35,6 +36,7 @@ layout(set = 1, binding = 0) uniform U {
     vec4 sunDirection;   // xyz: normalized direction from surface toward light
 } u;
 void main() {
+    vShadowPass = u.misc.w == 2.0 ? 1 : 0;
     float w = u.misc.w == 4.0 ? 1.0 : inPos.w; // layer 4 (debris, rigid): the 4th word is a flag, not a weight
     vec3 pa = (u.boneA * vec4(inPos.xyz - u.pivotA.xyz, 1.0)).xyz;
     vec3 pb = (u.boneB * vec4(inPos.xyz - u.pivotB.xyz, 1.0)).xyz;
@@ -83,7 +85,7 @@ void main() {
         vStq = vec3((mix(nb, na, w) + u.light.w) * 0.5 + 0.5, 0.0, 1.0);
     }
     if (u.environment.w > 0.5 && (u.misc.w <= 1.0 || u.misc.w == 5.0)) vColor.rgb *= u.environment.rgb;
-    vFogColor = vec4(u.fogColor.rgb, 1.0);
+    vFogColor = u.fogColor;
     vFogParams = vec4(u.fogRange.xyz, u.fogRange.w * u.environment.w);
     vWorldPos = mix(pb, pa, w);
     vWorldNormal = normalize(mix(mat3(u.boneB) * inNormal.xyz, mat3(u.boneA) * inNormal.xyz, w));
