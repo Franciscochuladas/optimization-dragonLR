@@ -2382,6 +2382,9 @@ static void draw_vu0_impl(int layer, int ctx, const float *vertices, uint32_t co
     }
     gsVuIdxCount = (uint32_t)(idx - gsVuIdx);
     d.count = gsVuIdxCount - d.first;
+    if (d.count == 0) {
+        return; /* debris strips can contain no complete triangles; do not record an empty GPU draw */
+    }
     memcpy(&gsVuVerts[gsVuVertCount * 12], vertices, count * 48);
     gsVuVertCount += count;
     gsTargets[d.target].draws++;
