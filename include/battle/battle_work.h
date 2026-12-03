@@ -187,6 +187,7 @@ s32 BtlLoad_StepStageChange(BtlJob *job);
 s32 BtlLoad_StepObject(BtlJob *job);
 s32 BtlLoad_StepChara(BtlJob *job);
 s32 BtlLoad_StepInitial(BtlJob *job);
+s32 BtlLoad_StepPreload(BtlJob *job);
 s32 BtlLoad_RequestStageReload(s32 stage);
 s32 BtlLoad_RequestStageChange(s32 stage);
 void BtlLoad_PollObjectRequest(void);
