@@ -19,6 +19,7 @@ layout(location = 4) out vec3 vWorldPos;
 layout(location = 5) out vec3 vWorldNormal;
 layout(location = 6) out vec3 vSunDirection;
 layout(location = 7) out vec4 vSunColor;
+layout(location = 8) flat out int vShadowPass;
 layout(set = 1, binding = 0) uniform U {
     mat4 shadowCam, boneB; // VU memory 0x0C..0x0F
     vec4 scale, texScale;  // x: VU memory 0x10; xy: size of the texture over the size of the buffer it lives in
@@ -35,6 +36,7 @@ layout(set = 1, binding = 0) uniform U {
     vec4 sunDirection;   // xyz: normalized direction from surface toward light
 } u;
 void main() {
+    vShadowPass = 1; /* VU6 projects the fighter's ground shadow. */
     vec4 p = vec4(inPos.xyz, 1.0);
     vec4 s = u.screen * p;
     vec2 st = ((u.shadowCam * p).xy * u.scale.x + 1.0) * 0.5;
@@ -46,7 +48,7 @@ void main() {
     if (s.w > 0.0 && u.misc.z > 0.0) gl_Position.z = (floor(s.z / s.w) + 0.5) / u.misc.z * s.w; // (misc.z < 0: BT3_DEPTH_FRAC, depth with its fractions as before)
     vColor = clamp(floor(inColor), 0.0, 255.0) / 255.0;
     vStq = vec3(st * u.texScale.xy, 1.0);
-    vFogColor = vec4(u.fogColor.rgb, 1.0);
+    vFogColor = u.fogColor;
     vFogParams = vec4(u.fogRange.xyz, u.fogRange.w * u.environment.w);
     vWorldPos = vec3(0.0);
     vWorldNormal = vec3(0.0);
