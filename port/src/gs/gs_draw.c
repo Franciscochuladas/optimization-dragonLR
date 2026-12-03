@@ -234,9 +234,11 @@ static void environment_particles_append(void) {
     }
 
     isSnow = env.weather == PORT_ENV_WEATHER_SNOW;
-    particleCount = isSnow ? (int)(40.0f + env.weather_intensity * 64.0f) :
-                    env.weather == PORT_ENV_WEATHER_STORM ? (int)(128.0f + env.weather_intensity * 80.0f) :
-                    (int)(88.0f + env.weather_intensity * 72.0f);
+    /* Keep weather subtle and inexpensive on mobile: rain/storm use a bounded
+       particle budget rather than filling the whole screen with dense streaks. */
+    particleCount = isSnow ? (int)(32.0f + env.weather_intensity * 40.0f) :
+                    env.weather == PORT_ENV_WEATHER_STORM ? (int)(64.0f + env.weather_intensity * 48.0f) :
+                    (int)(40.0f + env.weather_intensity * 40.0f);
     if (particleCount > ENV_PARTICLE_MAX) particleCount = ENV_PARTICLE_MAX;
     if (particleCount < 1) return;
 
@@ -306,8 +308,10 @@ static void environment_particles_append(void) {
         float inv[16];
         int x0 = views[i].scissor[0] / SCALE, y0 = views[i].scissor[1] / SCALE;
         int width = views[i].scissor[2] / SCALE, height = views[i].scissor[3] / SCALE;
-        float red = isSnow ? 226.0f : 164.0f, green = isSnow ? 238.0f : 202.0f;
-        float blue = isSnow ? 255.0f : 232.0f, alpha = isSnow ? 112.0f : 78.0f;
+        /* Rain is neutral silver-grey, not saturated cyan. Low alpha keeps each
+           streak translucent; snow retains its cooler, brighter appearance. */
+        float red = isSnow ? 226.0f : 208.0f, green = isSnow ? 238.0f : 211.0f;
+        float blue = isSnow ? 255.0f : 214.0f, alpha = isSnow ? 112.0f : 46.0f;
         if (width <= 0 || height <= 0 || !env_matrix_inverse(camera->screen, inv)) return;
         *u = *camera;
         u->environment[3] = 0.0f; /* particles retain their own weather colour */
@@ -324,13 +328,18 @@ static void environment_particles_append(void) {
                 const EnvParticle *particle = &sEnvParticles[p];
                 float px = (float)x0 + particle->x * (float)width;
                 float py = (float)y0 + particle->y * (float)height;
-                float size = (isSnow ? 1.4f : 0.65f) + particle->depth * (isSnow ? 2.4f : 1.6f);
-                float length = isSnow ? size : 7.0f + particle->depth * 13.0f;
+                /* Vary rain streak width/length subtly per particle. The phase is
+                   seeded once, so this adds no per-frame random-number work. */
+                float variation = 0.88f + (particle->phase / 6.2831853f) * 0.24f;
+                float size = isSnow ? 1.4f + particle->depth * 2.4f :
+                             (0.30f + particle->depth * 0.34f) * variation;
+                float length = isSnow ? size : (5.0f + particle->depth * 9.0f) * variation;
                 float skew = isSnow ? 0.0f : env.wind[0] * length * 0.28f;
+                float particleAlpha = isSnow ? alpha : alpha * (0.88f + particle->depth * 0.20f);
                 float *v = &gsVuVerts[(size_t)gsVuVertCount * 12];
                 env_particle_quad(inv, u, v, px - size, py - length * 0.5f,
                                   px + size + skew, py + length * 0.5f, particle->depth,
-                                  red, green, blue, alpha);
+                                  red, green, blue, particleAlpha);
                 for (j = 0; j < 6; j++) gsVuIdx[gsVuIdxCount++] = gsVuVertCount + (uint32_t)j;
                 gsVuVertCount += 6;
             }
