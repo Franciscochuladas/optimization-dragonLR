@@ -1942,7 +1942,9 @@ static void vk_frame_end(void) {
         /* Only what changed since the previous draw is set again: most of a frame's 2,000 draws differ from their
            neighbour in one thing (the matrix, or the texture), and each call below costs time in the graphics
            driver (a texture binding makes the library write a new descriptor set). */
-        if (d->vu && (int)d->uniform != lastUni) {
+        /* Uniform blocks are immutable for this frame. Different draw records can carry identical bytes,
+           so compare their contents rather than their allocation indices before pushing another block. */
+        if (d->vu && (lastUni < 0 || memcmp(&gsVuUni[d->uniform], &gsVuUni[lastUni], sizeof(Vu0Uniform)) != 0)) {
             BT3_API_CALL(2, SDL_PushGPUVertexUniformData(cmd, 0, &gsVuUni[d->uniform], sizeof(Vu0Uniform)));
             stat[1]++;
             lastUni = (int)d->uniform;
