@@ -70,7 +70,7 @@ static int sCurrent = -1;           /* the mod whose script is running (its HUD 
 
 extern void *PortMa_Start(const char *path, int loop);
 extern void PortMa_Stop(void *handle);
-extern void PortMa_SetVolume(void *handle, float gain);
+extern void PortMa_SetModVolume(void *handle, float gain);
 extern int PortMa_AtEnd(void *handle);
 #define MOD_AUDIO_SLOTS 4
 typedef struct ModAudioSlot { void *handle; char id[24]; char path[512]; int loop; } ModAudioSlot;
@@ -499,7 +499,7 @@ static int l_audio(lua_State *L) {
     if (k < 0) { lua_pushboolean(L, 0); return 1; }
     if (sAudio[mod][k].handle != NULL && strcmp(sAudio[mod][k].path, path) == 0 &&
         sAudio[mod][k].loop == loop && (loop || !PortMa_AtEnd(sAudio[mod][k].handle))) {
-        PortMa_SetVolume(sAudio[mod][k].handle, volume);
+        PortMa_SetModVolume(sAudio[mod][k].handle, volume);
         lua_pushboolean(L, 1); return 1;
     }
     audio_stop_slot(mod, k);
@@ -508,7 +508,7 @@ static int l_audio(lua_State *L) {
     snprintf(sAudio[mod][k].id, sizeof(sAudio[mod][k].id), "%s", id);
     snprintf(sAudio[mod][k].path, sizeof(sAudio[mod][k].path), "%s", path);
     sAudio[mod][k].loop = loop;
-    PortMa_SetVolume(sAudio[mod][k].handle, volume);
+    PortMa_SetModVolume(sAudio[mod][k].handle, volume);
     lua_pushboolean(L, 1); return 1;
 }
 static int l_audio_stop(lua_State *L) {
