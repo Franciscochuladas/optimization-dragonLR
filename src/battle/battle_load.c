@@ -109,6 +109,8 @@ extern void BtlObj_Term(void);
 extern s32 BtlRes_Request(s32 arg, s32 file, s32 file8, s32 file9);
 extern s32 BtlRes_GetSlot(s32 handle);
 extern void BtlRes_Reload(s32 id, s32 file, s32 file8, s32 file9);
+extern s32 BtlRes_PreloadChara(s32 model, s32 anim0, s32 anim1);
+extern void BtlRes_PreloadComplete(s32 number);
 extern void BtlRes_CommitReload2(void);
 extern void BtlObjAnim_PlayAuto(s32 obj, s32 arg, s32 arg2);
 extern void BtlObjAnim_PlayModel(s32 obj, s32 arg, s32 arg2);
