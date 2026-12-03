@@ -205,6 +205,9 @@ typedef struct BtlResSlot {
 
 #define BTL_RES_SLOT_USED 1
 #define BTL_RES_SLOT_HEAP 2 /* the buffers came from the heap (File_Request allocated them) */
+#define BTL_RES_SLOT_PRELOAD_PENDING 4
+#define BTL_RES_SLOT_PRELOAD_READY 8
+#define BTL_RES_PRELOAD_BUDGET 0x1000000 /* 16 MiB: keep reserve loading bounded on Android */
 
 #define BTL_RES_SLOT_MAX 12
 #define BTL_RES_FIXED_MAX 2
@@ -415,6 +418,8 @@ s32 BtlRes_Request(s32 fixed, s32 model, s32 anim0, s32 anim1);
 void BtlRes_Free(s32 number);
 BtlResSlot *BtlRes_GetSlot(s32 number);
 void BtlRes_Reload(s32 number, s32 model, s32 anim0, s32 anim1);
+s32 BtlRes_PreloadChara(s32 model, s32 anim0, s32 anim1);
+void BtlRes_PreloadComplete(s32 number);
 void BtlRes_CommitReload2(void);
 void BtlRes_LoadSingle(s32 fromHeap, BtlResSlot *slot, s32 model);
 void BtlRes_FreeSingle(BtlResSlot *slot);
