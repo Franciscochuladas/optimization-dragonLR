@@ -4,7 +4,11 @@
 
 ## Installation
 
-Copy the `DragonEnvironment` folder into the game's `mods/` directory and enable **Dragon Environment** under **F1 → Mods**.
+Copy the `DragonEnvironment` folder into the game's `mods/` directory. In the Android launcher, the bundled module is available under **Mods → Extra → Dragon Environment**.
+
+## Activating and disabling the module
+
+Use **ACTIVAR MÓDULO** or **DESACTIVAR MÓDULO** in **Launcher → Mods → Extra → Dragon Environment**. Disabling it preserves the installed files but renames the entry script so the Lua mod loader skips it; the environment renderer therefore receives no weather, lighting, fog, lightning or particle updates from this module. The change takes effect the next time the game starts. Re-enable it from the same screen. On desktop builds, it can also be switched on or off under **F1 → Mods**.
 
 ```
 mods/
