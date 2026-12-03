@@ -901,6 +901,7 @@ static int l_environment(lua_State *L) {
     environment_vec3(L, table, "sun_direction", state.sun_direction);
     environment_vec2(L, table, "wind", state.wind);
     state.weather_intensity = environment_number(L, table, "intensity", state.weather_intensity);
+    state.ripple_rate = environment_number(L, table, "ripple_rate", state.ripple_rate);
     lua_getfield(L, table, "enabled");
     if (!lua_isnil(L, -1)) { luaL_checktype(L, -1, LUA_TBOOLEAN); state.enabled = lua_toboolean(L, -1); }
     lua_pop(L, 1);
