@@ -27,6 +27,7 @@ typedef struct PortEnvironmentState {
     float fog_density;         /* 0..1 */
     PortEnvironmentWeather weather;
     float weather_intensity;  /* 0..1 */
+    float ripple_rate;         /* rain ground-impact spawn rate, 0..100 percent */
     float wind[2];             /* normalized horizontal direction/speed, -1..1 */
 } PortEnvironmentState;
 
