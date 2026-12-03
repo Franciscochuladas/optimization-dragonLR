@@ -346,10 +346,13 @@ static void environment_particles_append(void) {
 
     verticesPerView = (uint32_t)particleCount * 6u + (isSnow ? 0u : ENV_GLASS_DROP_COUNT * 6u);
     indicesPerView = verticesPerView;
-    if (gsDrawCount + (uint32_t)viewCount > MAX_DRAWS ||
-        gsVuUniCount + (uint32_t)viewCount > MAX_VU_UNIFORMS ||
-        gsVuVertCount + verticesPerView * (uint32_t)viewCount > MAX_VU_VERTS ||
-        gsVuIdxCount + indicesPerView * (uint32_t)viewCount > MAX_VU_IDX) return;
+    {
+        uint32_t extraDraws = (uint32_t)viewCount * (isSnow ? 1u : 2u);
+        if (gsDrawCount + extraDraws > MAX_DRAWS ||
+            gsVuUniCount + extraDraws > MAX_VU_UNIFORMS ||
+            gsVuVertCount + verticesPerView * (uint32_t)viewCount > MAX_VU_VERTS ||
+            gsVuIdxCount + indicesPerView * (uint32_t)viewCount > MAX_VU_IDX) return;
+    }
 
     for (i = 0; i < viewCount; i++) {
         const Vu0Uniform *camera = &gsVuUni[views[i].uniform];
