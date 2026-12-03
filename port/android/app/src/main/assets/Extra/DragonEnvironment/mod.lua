@@ -180,19 +180,52 @@ local function log(message)
     if bt3 and bt3.log then bt3.log("[Dragon Environment] " .. message) end
 end
 
-local function native_environment_state(hour, phase, weather_name, enabled, lightning_strength)
-    local ambient, sun
-    if phase == "night" then
-        ambient, sun = { r = 0.42, g = 0.48, b = 0.68 }, { r = 0.52, g = 0.62, b = 0.88 }
-    elseif phase == "dawn" then
-        ambient, sun = { r = 0.82, g = 0.66, b = 0.62 }, { r = 1.0, g = 0.66, b = 0.48 }
-    elseif phase == "dusk" then
-        ambient, sun = { r = 0.82, g = 0.60, b = 0.58 }, { r = 1.0, g = 0.58, b = 0.42 }
-    elseif phase == "afternoon" then
-        ambient, sun = { r = 1.02, g = 0.96, b = 0.88 }, { r = 1.0, g = 0.90, b = 0.78 }
-    else
-        ambient, sun = { r = 1.0, g = 1.0, b = 0.98 }, { r = 1.0, g = 0.98, b = 0.92 }
+-- Continuous 24-hour color curve. Each keyframe defines the ambient and
+-- sunlight tint; smooth interpolation avoids visible jumps at phase boundaries.
+local LIGHTING_KEYS = {
+    { hour = 0.0,  ambient = { r = 0.24, g = 0.29, b = 0.46 }, sun = { r = 0.30, g = 0.39, b = 0.66 } },
+    { hour = 3.5,  ambient = { r = 0.25, g = 0.30, b = 0.48 }, sun = { r = 0.30, g = 0.39, b = 0.66 } },
+    { hour = 4.5,  ambient = { r = 0.34, g = 0.37, b = 0.55 }, sun = { r = 0.48, g = 0.48, b = 0.70 } },
+    { hour = 5.5,  ambient = { r = 0.60, g = 0.46, b = 0.55 }, sun = { r = 0.92, g = 0.48, b = 0.42 } },
+    { hour = 6.5,  ambient = { r = 0.82, g = 0.60, b = 0.54 }, sun = { r = 1.00, g = 0.60, b = 0.40 } },
+    { hour = 8.0,  ambient = { r = 0.96, g = 0.88, b = 0.78 }, sun = { r = 1.00, g = 0.84, b = 0.66 } },
+    { hour = 11.5, ambient = { r = 1.00, g = 1.00, b = 0.96 }, sun = { r = 1.00, g = 0.98, b = 0.90 } },
+    { hour = 14.0, ambient = { r = 1.00, g = 0.97, b = 0.88 }, sun = { r = 1.00, g = 0.91, b = 0.76 } },
+    { hour = 16.0, ambient = { r = 0.98, g = 0.83, b = 0.70 }, sun = { r = 1.00, g = 0.73, b = 0.48 } },
+    { hour = 17.5, ambient = { r = 0.82, g = 0.55, b = 0.52 }, sun = { r = 1.00, g = 0.47, b = 0.30 } },
+    { hour = 18.5, ambient = { r = 0.55, g = 0.39, b = 0.53 }, sun = { r = 0.80, g = 0.38, b = 0.40 } },
+    { hour = 20.0, ambient = { r = 0.31, g = 0.34, b = 0.52 }, sun = { r = 0.42, g = 0.45, b = 0.70 } },
+    { hour = 24.0, ambient = { r = 0.24, g = 0.29, b = 0.46 }, sun = { r = 0.30, g = 0.39, b = 0.66 } },
+}
+
+local function mix_color(a, b, t)
+    return {
+        r = a.r + (b.r - a.r) * t,
+        g = a.g + (b.g - a.g) * t,
+        b = a.b + (b.b - a.b) * t,
+    }
+end
+
+local function lighting_at_hour(hour)
+    hour = valid_hour(hour)
+    local left, right = LIGHTING_KEYS[1], LIGHTING_KEYS[#LIGHTING_KEYS]
+    for i = 1, #LIGHTING_KEYS - 1 do
+        if hour >= LIGHTING_KEYS[i].hour and hour <= LIGHTING_KEYS[i + 1].hour then
+            left, right = LIGHTING_KEYS[i], LIGHTING_KEYS[i + 1]
+            break
+        end
     end
+
+    local span = math.max(0.001, right.hour - left.hour)
+    local t = clamp((hour - left.hour) / span, 0.0, 1.0)
+    -- Smoothstep gives gradual color acceleration/deceleration between keys.
+    t = t * t * (3.0 - 2.0 * t)
+    return mix_color(left.ambient, right.ambient, t),
+        mix_color(left.sun, right.sun, t)
+end
+
+local function native_environment_state(hour, phase, weather_name, enabled, lightning_strength)
+    local ambient, sun = lighting_at_hour(hour)
 
     local native_weather, intensity = "clear", 0.0
     if weather_name == "partly_cloudy" then
@@ -238,13 +271,8 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
         sun = { r = 0.0, g = 0.0, b = 0.0 }
     end
 
-    -- Deep night: 22:00-04:00, with only a very faint cool ambient fill.
-    -- Respect the day/night toggle so users can still disable this lighting system.
-    local deep_night = setting("day_night", true) and (hour >= 22.0 or hour < 4.0)
-    if deep_night then
-        ambient = { r = 0.105, g = 0.12, b = 0.17 }
-        sun = { r = 0.0, g = 0.0, b = 0.0 }
-    end
+    -- Night darkness is part of the continuous color curve above; do not
+    -- hard-switch to a separate value, which would create a visible lighting pop.
     -- Dense fog should remain strong even when general visual effects are reduced.
     fog_density = fog_density * (weather_name == "fog" and math.max(strength, 0.85) or strength)
 
