@@ -393,7 +393,7 @@ return {
     name = "Dragon Environment",
     version = "0.3.2",
     author = "DragonLR community",
-    description = "Battle-only day/night lighting, dynamic weather, rain and storm ambience, random thunder, particles and lightning."
+    description = "Battle-only day/night lighting, dynamic weather, rain and storm ambience, random thunder, particles and lightning.",
 
     settings = {
         { id = "freeze_environment", label = "Freeze time and weather", type = "toggle", default = false,
