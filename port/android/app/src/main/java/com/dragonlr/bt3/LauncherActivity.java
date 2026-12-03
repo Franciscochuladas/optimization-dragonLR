@@ -1798,6 +1798,8 @@ public class LauncherActivity extends Activity {
             addEngineChoice(content, "Movimiento fluido", "interp", 0,
                     new int[] {0, 1, 2, 3},
                     new String[] {"Desactivado · 30 imágenes", "60 imágenes", "120 imágenes", "240 imágenes"});
+            addEngineToggle(content, "Caché persistente de texturas", "tex_cache", 0);
+            addSettingNote(content, "La caché guarda en almacenamiento las texturas de reemplazo ya decodificadas y sus mipmaps para reutilizarlas al iniciar de nuevo. No almacena modelos, animaciones, colisiones ni el estado de destrucción de los escenarios. Los hashes de las texturas del juego se siguen comprobando en tiempo real. Requiere reiniciar el juego y ocupa almacenamiento adicional.");
             addSettingNote(content, "Son opciones del apartado Video del menú interno. El renderizador y el movimiento fluido pueden requerir reiniciar el juego; el movimiento fluido puede aumentar la carga y la latencia.");
         } else if (category == 6) {
             addEngineChoice(content, "Estilo del HUD", "hud_layout", 0,
