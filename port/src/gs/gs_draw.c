@@ -258,7 +258,7 @@ static void environment_particles_append(void) {
     float dt;
     int particleCount, viewCount = 0, i, j, lastWorld = -1, insertAt;
     uint32_t verticesPerView, indicesPerView;
-    int isSnow, glassEnabled, glassSnow, glassCount, particleQuality;
+    int isSnow, sceneEnabled, glassEnabled, glassSnow, glassCount, particleQuality;
 
     if (sBackend == NULL || !PortEnvironment_Read(&env) || !env.enabled ||
         (env.weather != PORT_ENV_WEATHER_RAIN && env.weather != PORT_ENV_WEATHER_STORM &&
@@ -267,7 +267,7 @@ static void environment_particles_append(void) {
     }
 
     isSnow = env.weather == PORT_ENV_WEATHER_SNOW;
-    if (isSnow ? !Port_Setting("snow_particles", 1) : !Port_Setting("rain_particles", 1)) return;
+    sceneEnabled = isSnow ? Port_Setting("snow_particles", 1) : Port_Setting("rain_particles", 1);
     glassSnow = isSnow;
     glassEnabled = Port_Setting(isSnow ? "snow_glass_flakes" : "rain_glass_drops", isSnow ? 0 : 1);
     glassCount = glassEnabled ? (isSnow ? 8 : ENV_GLASS_DROP_COUNT) : 0;
@@ -275,12 +275,12 @@ static void environment_particles_append(void) {
     if (particleQuality < 25) particleQuality = 25;
     if (particleQuality > 100) particleQuality = 100;
     /* Thin only visual particles; weather simulation and gameplay remain untouched. */
-    particleCount = isSnow ? (int)(32.0f + env.weather_intensity * 40.0f) :
+    particleCount = sceneEnabled ? (isSnow ? (int)(32.0f + env.weather_intensity * 40.0f) :
                     env.weather == PORT_ENV_WEATHER_STORM ? (int)(64.0f + env.weather_intensity * 48.0f) :
-                    (int)(40.0f + env.weather_intensity * 40.0f);
+                    (int)(40.0f + env.weather_intensity * 40.0f)) : 0;
     particleCount = particleCount * particleQuality / 100;
     if (particleCount > ENV_PARTICLE_MAX) particleCount = ENV_PARTICLE_MAX;
-    if (particleCount < 1) return;
+    if (particleCount < 1 && !glassEnabled) return;
 
     if (sEnvParticlesLastNs == 0 || now < sEnvParticlesLastNs) dt = 0.0f;
     else dt = (float)(now - sEnvParticlesLastNs) / 1000000000.0f;
@@ -312,7 +312,7 @@ static void environment_particles_append(void) {
             }
         }
     }
-    if (!sEnvParticlesReady) {
+    if (particleCount > 0 && !sEnvParticlesReady) {
         for (i = 0; i < ENV_PARTICLE_MAX; i++) {
             sEnvParticles[i].x = env_particle_random();
             sEnvParticles[i].y = env_particle_random();
@@ -361,10 +361,10 @@ static void environment_particles_append(void) {
     }
     if (viewCount == 0 || lastWorld < 0) return;
 
-    verticesPerView = (uint32_t)particleCount * 6u + (uint32_t)glassCount * 6u;
+    verticesPerView = (uint32_t)(particleCount + glassCount) * 6u;
     indicesPerView = verticesPerView;
     {
-        uint32_t extraDraws = (uint32_t)viewCount * (glassEnabled ? 2u : 1u);
+        uint32_t extraDraws = (uint32_t)viewCount * ((particleCount > 0 ? 1u : 0u) + (glassEnabled ? 1u : 0u));
         if (gsDrawCount + extraDraws > MAX_DRAWS ||
             gsVuUniCount + extraDraws > MAX_VU_UNIFORMS ||
             gsVuVertCount + verticesPerView * (uint32_t)viewCount > MAX_VU_VERTS ||
@@ -373,7 +373,8 @@ static void environment_particles_append(void) {
 
     for (i = 0; i < viewCount; i++) {
         const Vu0Uniform *camera = &gsVuUni[views[i].uniform];
-        Vu0Uniform *u = &particleUniforms[i];
+        Vu0Uniform baseUniform;
+        Vu0Uniform *u = &baseUniform;
         float inv[16];
         int x0 = views[i].scissor[0] / SCALE, y0 = views[i].scissor[1] / SCALE;
         int width = views[i].scissor[2] / SCALE, height = views[i].scissor[3] / SCALE;
@@ -390,7 +391,7 @@ static void environment_particles_append(void) {
         for (j = 0; j < 3; j++) u->sunColor[j] = 0.0f;
         for (j = 0; j < 3; j++) u->sunDirection[j] = 0.0f;
 
-        {
+        if (particleCount > 0) {
             uint32_t firstVertex = gsVuVertCount;
             uint32_t firstIndex = gsVuIdxCount;
             int p;
@@ -452,7 +453,7 @@ static void environment_particles_append(void) {
             }
             memset(&glassDraws[i], 0, sizeof(glassDraws[i]));
             glassDraws[i].vu = 2;
-            glassDraws[i].uniform = (int)gsVuUniCount + viewCount + i;
+            glassDraws[i].uniform = (int)gsVuUniCount + (particleCount > 0 ? viewCount : 0) + i;
             glassDraws[i].first = firstIndex;
             glassDraws[i].count = gsVuIdxCount - firstIndex;
             glassDraws[i].target = views[i].target;
@@ -470,19 +471,21 @@ static void environment_particles_append(void) {
     insertAt = lastWorld + 1;
     if (insertAt < 0 || insertAt > (int)gsDrawCount) return;
     {
-        uint32_t extraDraws = (uint32_t)viewCount * (glassEnabled ? 2u : 1u);
+        uint32_t extraDraws = (uint32_t)viewCount * ((particleCount > 0 ? 1u : 0u) + (glassEnabled ? 1u : 0u));
         memmove(&gsDraws[insertAt + extraDraws], &gsDraws[insertAt],
                 (gsDrawCount - (uint32_t)insertAt) * sizeof(GsDraw));
-        for (i = 0; i < viewCount; i++) {
-            gsVuUni[gsVuUniCount++] = particleUniforms[i];
-            gsDraws[insertAt + i] = particleDraws[i];
-            gsTargets[particleDraws[i].target].draws++;
-            gsTargets[particleDraws[i].target].gen = gGsPageGen[gsTargets[particleDraws[i].target].fbp & 511];
+        if (particleCount > 0) {
+            for (i = 0; i < viewCount; i++) {
+                gsVuUni[gsVuUniCount++] = particleUniforms[i];
+                gsDraws[insertAt + i] = particleDraws[i];
+                gsTargets[particleDraws[i].target].draws++;
+                gsTargets[particleDraws[i].target].gen = gGsPageGen[gsTargets[particleDraws[i].target].fbp & 511];
+            }
         }
         if (glassEnabled) {
             for (i = 0; i < viewCount; i++) {
                 gsVuUni[gsVuUniCount++] = glassUniforms[i];
-                gsDraws[insertAt + viewCount + i] = glassDraws[i];
+                gsDraws[insertAt + (particleCount > 0 ? viewCount : 0) + i] = glassDraws[i];
                 gsTargets[glassDraws[i].target].draws++;
                 gsTargets[glassDraws[i].target].gen = gGsPageGen[gsTargets[glassDraws[i].target].fbp & 511];
             }
