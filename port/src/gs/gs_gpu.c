@@ -1286,6 +1286,7 @@ static void vk_frame_end(void) {
     /* Sample Vulkan-facing SDL calls without timing every draw (which would distort this hot path). */
     static int apiLog = -1;
     uint64_t apiNs[8] = {0}, submitNs = 0;
+    int doneAtReturn = -1; /* the graphics chip had finished the frame when its submit returned (-1: not asked this frame) */
     unsigned apiCount[8] = {0}, apiSamples[8] = {0};
     if (apiLog < 0) {
 #if defined(BT3_ANDROID)
@@ -2186,6 +2187,19 @@ static void vk_frame_end(void) {
         extern void Port_LagMark(int what);
         Port_LagMark('S');
         lag_fence(f);
+    } else if (apiLog && gGsFrame % 30 == 0) {
+        /* One frame in 30 (the frame log's): the submit with a fence, asked at once whether the graphics chip is already
+           done with the frame. Yes: the submit (the present in it, "present" of the bt3-vk line) waited for the chip, and
+           the frame's time is the thread's work plus the chip's. No: it waited for something else (the display). Asked
+           only, never waited for. */
+        uint64_t submitT0 = gpu_now();
+        SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        submitNs = gpu_now() - submitT0;
+        if (f != NULL) {
+            doneAtReturn = SDL_QueryGPUFence(sDev, f) ? 1 : 0;
+            SDL_ReleaseGPUFence(sDev, f);
+        }
+        { extern void Port_LagMark(int what); Port_LagMark('S'); }
     } else {
         uint64_t submitT0 = gpu_now();
         SDL_SubmitGPUCommandBuffer(cmd);
@@ -2201,6 +2215,7 @@ static void vk_frame_end(void) {
             fprintf(stderr, "; %s %u calls/%u samples ~%.2f ms", apiNames[k], apiCount[k], apiSamples[k],
                     (double)apiNs[k] * 64.0 / 1e6);
         }
+        fprintf(stderr, "; chip-done-when-submit-returned %s", doneAtReturn < 0 ? "?" : doneAtReturn ? "yes" : "no");
         fputc('\n', stderr);
     }
 #undef BT3_API_CALL
