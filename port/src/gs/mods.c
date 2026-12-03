@@ -68,6 +68,36 @@ static pthread_mutex_t sLock = PTHREAD_MUTEX_INITIALIZER;
 static volatile int sReload, sDirty;
 static int sCurrent = -1;           /* the mod whose script is running (its HUD calls, its log lines) */
 
+extern void *PortMa_Start(const char *path, int loop);
+extern void PortMa_Stop(void *handle);
+extern void PortMa_SetVolume(void *handle, float gain);
+extern int PortMa_AtEnd(void *handle);
+#define MOD_AUDIO_SLOTS 4
+typedef struct ModAudioSlot { void *handle; char id[24]; char path[512]; int loop; } ModAudioSlot;
+static ModAudioSlot sAudio[MODS_MAX][MOD_AUDIO_SLOTS];
+
+static int audio_slot(int mod, const char *id) {
+    int k;
+    for (k = 0; k < MOD_AUDIO_SLOTS; k++)
+        if (sAudio[mod][k].handle != NULL && strcmp(sAudio[mod][k].id, id) == 0) return k;
+    for (k = 0; k < MOD_AUDIO_SLOTS; k++) if (sAudio[mod][k].handle == NULL) return k;
+    return -1;
+}
+static void audio_stop_slot(int mod, int slot) {
+    if (sAudio[mod][slot].handle != NULL) PortMa_Stop(sAudio[mod][slot].handle);
+    memset(&sAudio[mod][slot], 0, sizeof(sAudio[mod][slot]));
+}
+static void audio_stop_all(int mod) {
+    int k;
+    for (k = 0; k < MOD_AUDIO_SLOTS; k++) audio_stop_slot(mod, k);
+}
+static void audio_tick(int mod) {
+    int k;
+    for (k = 0; k < MOD_AUDIO_SLOTS; k++)
+        if (sAudio[mod][k].handle != NULL && !sAudio[mod][k].loop &&
+            PortMa_AtEnd(sAudio[mod][k].handle)) audio_stop_slot(mod, k);
+}
+
 /* the HUD the scripts draw during a blank, and the copy the render thread reads */
 static ModsHud sBuild, sHud;
 static volatile unsigned sHudSeq;
@@ -442,6 +472,54 @@ static int l_image(lua_State *L) {
     lua_pushinteger(L, (lua_Integer)w);
     lua_pushinteger(L, (lua_Integer)h);
     return 3;
+}
+
+/* Audio files are resolved strictly inside the calling mod's folder. */
+static int l_audio(lua_State *L) {
+    const char *id = luaL_checkstring(L, 1), *name = luaL_checkstring(L, 2);
+    int loop = lua_toboolean(L, 3), mod = (int)lua_tointeger(L, lua_upvalueindex(1)), k;
+    float volume = (float)luaL_optnumber(L, 4, 1.0);
+    char path[512];
+    size_t n;
+    if (id[0] == '\0' || strlen(id) >= sizeof(sAudio[0][0].id)) return luaL_error(L, "bt3.audio: id must be 1-23 characters");
+    for (n = 0; id[n] != '\0'; n++) {
+        char ch = id[n];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) return luaL_error(L, "bt3.audio: invalid id");
+    }
+    if (!safe_rel(name) || !(strstr(name, ".wav") || strstr(name, ".mp3") || strstr(name, ".flac")))
+        return luaL_error(L, "bt3.audio: use WAV, MP3 or FLAC inside the mod folder");
+    if (!isfinite(volume)) volume = 1.0f;
+    if (volume < 0.0f) volume = 0.0f;
+    if (volume > 1.0f) volume = 1.0f;
+    if (snprintf(path, sizeof(path), "%s/%s/%s", Mods_Folder(), sInfo[mod].folder, name) >= (int)sizeof(path)) {
+        lua_pushboolean(L, 0); return 1;
+    }
+    k = audio_slot(mod, id);
+    if (k < 0) { lua_pushboolean(L, 0); return 1; }
+    if (sAudio[mod][k].handle != NULL && strcmp(sAudio[mod][k].path, path) == 0 &&
+        sAudio[mod][k].loop == loop && (loop || !PortMa_AtEnd(sAudio[mod][k].handle))) {
+        PortMa_SetVolume(sAudio[mod][k].handle, volume);
+        lua_pushboolean(L, 1); return 1;
+    }
+    audio_stop_slot(mod, k);
+    sAudio[mod][k].handle = PortMa_Start(path, loop);
+    if (sAudio[mod][k].handle == NULL) { lua_pushboolean(L, 0); return 1; }
+    snprintf(sAudio[mod][k].id, sizeof(sAudio[mod][k].id), "%s", id);
+    snprintf(sAudio[mod][k].path, sizeof(sAudio[mod][k].path), "%s", path);
+    sAudio[mod][k].loop = loop;
+    PortMa_SetVolume(sAudio[mod][k].handle, volume);
+    lua_pushboolean(L, 1); return 1;
+}
+static int l_audio_stop(lua_State *L) {
+    int mod = (int)lua_tointeger(L, lua_upvalueindex(1)), k;
+    if (lua_gettop(L) == 0) audio_stop_all(mod);
+    else {
+        const char *id = luaL_checkstring(L, 1);
+        for (k = 0; k < MOD_AUDIO_SLOTS; k++)
+            if (sAudio[mod][k].handle != NULL && strcmp(sAudio[mod][k].id, id) == 0) audio_stop_slot(mod, k);
+    }
+    return 0;
 }
 
 static int l_hud_rect(lua_State *L) {
@@ -1332,6 +1410,12 @@ static void open_libs(lua_State *L, int i) {
     lua_setfield(L, -2, "locale");
     lua_pushcfunction(L, l_print);
     lua_setfield(L, -2, "log");
+    lua_pushinteger(L, i);
+    lua_pushcclosure(L, l_audio, 1);
+    lua_setfield(L, -2, "audio");
+    lua_pushinteger(L, i);
+    lua_pushcclosure(L, l_audio_stop, 1);
+    lua_setfield(L, -2, "audio_stop");
     lua_pushcfunction(L, l_look);
     lua_setfield(L, -2, "look");
     lua_pushcfunction(L, l_environment);
@@ -1423,6 +1507,7 @@ static void unload_all(void) {
     int i;
 
     for (i = 0; i < sCount; i++) {
+        audio_stop_all(i);
         if (sMod[i].L != NULL) {
             lua_close(sMod[i].L);
         }
@@ -1545,8 +1630,10 @@ void Mods_Tick(void) {
     for (i = 0; i < sCount; i++) {
         lua_State *L = sMod[i].L;
         if (L == NULL || sMod[i].dead || !sInfo[i].enabled) {
+            audio_stop_all(i);
             continue;
         }
+        audio_tick(i);
         push_game(L, &fp, &g);
         luaL_unref(L, LUA_REGISTRYINDEX, sMod[i].game);
         lua_pushvalue(L, -1);
