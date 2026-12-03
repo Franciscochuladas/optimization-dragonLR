@@ -217,6 +217,16 @@ void PortMa_SetVolume(void *handle, float gain) {
     }
 }
 
+/* Direct gain for mod ambience/effects: unlike added music, do not apply the native-stream loudness lift. */
+void PortMa_SetModVolume(void *handle, float gain) {
+    PortMaSound *s = (PortMaSound *)handle;
+    if (s != NULL) {
+        if (gain < 0.0f) gain = 0.0f;
+        if (gain > 1.0f) gain = 1.0f;
+        ma_sound_set_volume(&s->sound, gain);
+    }
+}
+
 /* The game's per-input-channel pan (-15..15 each, MA_PAN_AUTO when it was never set): one figure for the file's
    own stereo balance. A stream is almost always centred, so an average is enough. */
 void PortMa_SetPan(void *handle, int pan0, int pan1) {
