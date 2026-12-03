@@ -237,6 +237,14 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
         }
         sun = { r = 0.0, g = 0.0, b = 0.0 }
     end
+
+    -- Deep night: 22:00-04:00, with only a very faint cool ambient fill.
+    -- Respect the day/night toggle so users can still disable this lighting system.
+    local deep_night = setting("day_night", true) and (hour >= 22.0 or hour < 4.0)
+    if deep_night then
+        ambient = { r = 0.105, g = 0.12, b = 0.17 }
+        sun = { r = 0.0, g = 0.0, b = 0.0 }
+    end
     -- Dense fog should remain strong even when general visual effects are reduced.
     fog_density = fog_density * (weather_name == "fog" and math.max(strength, 0.85) or strength)
 

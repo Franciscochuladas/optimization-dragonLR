@@ -79,12 +79,16 @@ static void environment_uniform(Vu0Uniform *u) {
         u->fogColor[i] = sEnvironmentFrameState.fog_color[i];
     }
     u->environment[3] = sEnvironmentFrameState.enabled ? 1.0f : 0.0f;
-    /* Alpha carries the overcast flag to the scene shaders. */
+    /* Alpha enables overcast grading and suppresses projected shadows.
+       Deep night uses the same shader flag so shadows disappear from 22:00 to 04:00
+       even when the weather is clear. */
     u->fogColor[3] = sEnvironmentFrameState.enabled &&
         (sEnvironmentFrameState.weather == PORT_ENV_WEATHER_CLOUDY ||
          sEnvironmentFrameState.weather == PORT_ENV_WEATHER_RAIN ||
          sEnvironmentFrameState.weather == PORT_ENV_WEATHER_STORM ||
-         sEnvironmentFrameState.weather == PORT_ENV_WEATHER_SNOW) ? 1.0f : 0.0f;
+         sEnvironmentFrameState.weather == PORT_ENV_WEATHER_SNOW ||
+         sEnvironmentFrameState.time_hours >= 22.0f ||
+         sEnvironmentFrameState.time_hours < 4.0f) ? 1.0f : 0.0f;
     u->fogRange[0] = sEnvironmentFrameState.fog_start;
     u->fogRange[1] = sEnvironmentFrameState.fog_end;
     u->fogRange[2] = sEnvironmentFrameState.fog_density;
