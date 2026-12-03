@@ -1258,7 +1258,23 @@ static void render_areas(int w[MAX_TARGETS], int h[MAX_TARGETS]) {
     }
 }
 
+/* The chip probe (the frame log's frame, one in 30): its fence is kept and asked again at the start and the end of the
+   next frame, with the times, to tell how long the chip really worked on it: the line "chip-probe" in the log. */
+static SDL_GPUFence *sProbeFence;
+static uint64_t sProbeReturnT;
+static void probe_ask(const char *where) {
+    if (sProbeFence != NULL) {
+        int done = SDL_QueryGPUFence(sDev, sProbeFence) ? 1 : 0;
+        fprintf(stderr, "chip-probe: %s: %.1f ms after the submit returned, chip %s\n", where, (double)(gpu_now() - sProbeReturnT) / 1e6, done ? "done" : "still working");
+        if (done || strcmp(where, "before the next submit") == 0) {
+            SDL_ReleaseGPUFence(sDev, sProbeFence);
+            sProbeFence = NULL;
+        }
+    }
+}
+
 static void vk_frame_end(void) {
+    probe_ask("at the next frame's start");
     fx_frame();
     pipelines_save_pending();
     SDL_GPUCommandBuffer *cmd;
@@ -2180,6 +2196,7 @@ static void vk_frame_end(void) {
         }
     }
     sEndT[4] = gpu_now();
+    probe_ask("before the next submit");
     if (getenv("BT3_LAG_LOG") != NULL) { /* (and when the graphics chip has finished it: lag_fence) */
         uint64_t submitT0 = gpu_now();
         SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
@@ -2197,7 +2214,12 @@ static void vk_frame_end(void) {
         submitNs = gpu_now() - submitT0;
         if (f != NULL) {
             doneAtReturn = SDL_QueryGPUFence(sDev, f) ? 1 : 0;
-            SDL_ReleaseGPUFence(sDev, f);
+            if (sProbeFence == NULL && !doneAtReturn) {
+                sProbeFence = f; /* asked again by the next frame (probe_ask) */
+                sProbeReturnT = gpu_now();
+            } else {
+                SDL_ReleaseGPUFence(sDev, f);
+            }
         }
         { extern void Port_LagMark(int what); Port_LagMark('S'); }
     } else {
