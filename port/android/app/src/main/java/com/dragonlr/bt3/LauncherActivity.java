@@ -1645,6 +1645,65 @@ public class LauncherActivity extends Activity {
         });
     }
 
+    private static final int[] INTERNAL_RESOLUTION_Q = {
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+            20, 24, 28, 32
+    };
+
+    private String internalResolutionLabel(int quarterScale) {
+        if (quarterScale % 4 == 0) return (quarterScale / 4) + "x";
+        return String.format(java.util.Locale.US, "%.2fx", quarterScale / 4.0);
+    }
+
+    private void saveInternalResolution(int quarterScale) {
+        Map<String, String> values = readEngineSettings();
+        values.put("scale_q", Integer.toString(quarterScale));
+        // Keep the legacy whole-number setting usable by older builds.
+        values.put("scale", Integer.toString(Math.max(1, quarterScale / 4)));
+        writeEngineSettings(values);
+    }
+
+    private void addInternalResolutionSlider(LinearLayout content) {
+        int legacyScale = Math.max(1, Math.min(8, engineSetting("scale", 1)));
+        int savedQuarterScale = engineSetting("scale_q", legacyScale * 4);
+        int initialIndex = 0;
+        int nearestDistance = Integer.MAX_VALUE;
+        for (int i = 0; i < INTERNAL_RESOLUTION_Q.length; i++) {
+            int distance = Math.abs(INTERNAL_RESOLUTION_Q[i] - savedQuarterScale);
+            if (distance < nearestDistance) {
+                nearestDistance = distance;
+                initialIndex = i;
+            }
+        }
+
+        final int initial = INTERNAL_RESOLUTION_Q[initialIndex];
+        TextView value = createPanelText("Resolución interna · " + internalResolutionLabel(initial), 14, NORMAL_COLOR);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(30));
+        titleParams.topMargin = dp(14);
+        content.addView(value, titleParams);
+
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(INTERNAL_RESOLUTION_Q.length - 1);
+        slider.setProgress(initialIndex);
+        slider.setProgressTintList(ColorStateList.valueOf(HIGHLIGHT_COLOR));
+        slider.setThumbTintList(ColorStateList.valueOf(HIGHLIGHT_COLOR));
+        content.addView(slider, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(36)));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            int selected = initial;
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                int index = Math.max(0, Math.min(INTERNAL_RESOLUTION_Q.length - 1, progress));
+                selected = INTERNAL_RESOLUTION_Q[index];
+                value.setText("Resolución interna · " + internalResolutionLabel(selected));
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                if (selected != initial) saveInternalResolution(selected);
+            }
+        });
+    }
+
     private void addEngineToggle(LinearLayout content, String label, String key, int fallback) {
         boolean initial = engineSetting(key, fallback) != 0;
         addPanelAction(content, label + " · " + (initial ? "ACTIVADO" : "DESACTIVADO"), true, () -> {
@@ -1819,8 +1878,8 @@ public class LauncherActivity extends Activity {
         addSettingNote(content, subtitle);
 
         if (category == 1) {
-            addEngineSlider(content, "Resolución interna", "scale", 1, 1, 8, "x");
-            addSettingNote(content, "1x = 512 × 448 (resolución original). Los niveles superiores aumentan la nitidez y el uso de memoria gráfica.");
+            addInternalResolutionSlider(content);
+            addSettingNote(content, "1x = 512 × 448 (resolución original). De 0.25x a 4x hay pasos de 0.25x; después se conservan 5x, 6x, 7x y 8x. Las escalas inferiores a 1x reducen la resolución interna.");
             addEngineSlider(content, "Calidad de escenarios", "stage_quality", 100, 0, 100, "%");
             addSettingNote(content, "100% conserva los escenarios originales. Al bajar el nivel se simplifican progresivamente las texturas, elementos animados y capas visuales; 0% aplica un aspecto más plano y tipo plástico. No modifica colisiones ni funcionamiento de objetos.");
             addAspectOptions(content);
