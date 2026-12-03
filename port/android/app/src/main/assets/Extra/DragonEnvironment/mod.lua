@@ -325,7 +325,7 @@ local previous_battle = false
 local started = false
 local publish_failed = false
 
-local audio_state = { weather = nil, next_thunder = nil }
+local audio_state = { weather = nil, next_thunder = nil, rain_volume = nil }
 local THUNDER_FILES = {
     "Effects/mixkit-big-thunder-rumble-1297.wav",
     "Effects/mixkit-distant-thunder-storm-explosion-1292.wav",
@@ -334,37 +334,38 @@ local THUNDER_FILES = {
 
 local function update_weather_audio(now, in_battle, weather_name)
     local enabled = setting("weather_audio", true) == true
+    local rain_volume = clamp(setting("rain_volume", 100), 0, 100) / 100.0
+    local precipitation = weather_name == "rain" or weather_name == "storm"
     if not in_battle or not enabled then
         if audio_state.weather ~= nil then
             bt3.audio_stop()
             audio_state.weather = nil
             audio_state.next_thunder = nil
+            audio_state.rain_volume = nil
         end
         return
     end
 
-    if weather_name ~= audio_state.weather then
+    -- Both rain and storm use the same continuous rain loop. Restart it only
+    -- when the weather or the user's volume setting changes.
+    if weather_name ~= audio_state.weather or
+        (precipitation and rain_volume ~= audio_state.rain_volume) then
         bt3.audio_stop("rain")
         bt3.audio_stop("storm")
         bt3.audio_stop("thunder1")
         bt3.audio_stop("thunder2")
         bt3.audio_stop("thunder3")
         audio_state.weather = weather_name
+        audio_state.rain_volume = rain_volume
         audio_state.next_thunder = nil
 
-        if weather_name == "rain" then
-            -- Keep ambience well below the game's BGM and dialogue/effects.
-            if not bt3.audio("rain", "Effects/mixkit-forest-rain-loop-1225.wav", true, 0.10) then
+        if precipitation and rain_volume > 0.0 then
+            if not bt3.audio("rain", "Effects/mixkit-forest-rain-loop-1225.wav", true, rain_volume) then
                 log("could not start rain ambience")
             end
-        elseif weather_name == "storm" then
-            -- Storm bed stays subtle so the original game soundtrack remains prominent.
-            if not bt3.audio("storm", "Effects/Tunder-Rain.mp3", true, 0.14) then
-                log("could not start storm ambience")
-            end
-            if type(now) == "number" then
-                audio_state.next_thunder = now + 8.0 + math.random() * 8.0
-            end
+        end
+        if weather_name == "storm" and type(now) == "number" then
+            audio_state.next_thunder = now + 8.0 + math.random() * 8.0
         end
     end
 
@@ -372,7 +373,7 @@ local function update_weather_audio(now, in_battle, weather_name)
         and audio_state.next_thunder ~= nil and now >= audio_state.next_thunder then
         local index = math.random(1, #THUNDER_FILES)
         local id = "thunder" .. tostring(math.random(1, 3))
-        if not bt3.audio(id, THUNDER_FILES[index], false, 0.22) then
+        if not bt3.audio(id, THUNDER_FILES[index], false, 0.70) then
             log("could not play thunder effect")
         end
         audio_state.next_thunder = now + 9.0 + math.random() * 10.0
@@ -437,7 +438,9 @@ return {
         { id = "day_night", label = "3D day/night lighting", type = "toggle", default = true },
         { id = "weather_enabled", label = "Weather fog response", type = "toggle", default = true },
         { id = "weather_audio", label = "Rain and storm audio", type = "toggle", default = true,
-          tip = "Rain ambience loops in rain; storm ambience and random thunder play only during storms." },
+          tip = "The same rain ambience plays during rain and storms; thunder plays only during storms." },
+        { id = "rain_volume", label = "Rain ambience volume", type = "slider", min = 0, max = 100, step = 5, default = 100,
+          tip = "Adjusts the rain loop volume in both rain and storm weather." },
         { id = "lightning_enabled", label = "Storm lightning flashes", type = "toggle", default = true },
         { id = "rain_particles", label = "3D rain particles", type = "toggle", default = true,
           tip = "Rain streaks in the stage. Disable independently from glass effects." },
