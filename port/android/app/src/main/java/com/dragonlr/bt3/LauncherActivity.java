@@ -292,13 +292,15 @@ public class LauncherActivity extends Activity {
         if (mods == null) return false;
         File targetDir = new File(new File(mods, "Extra"), "DragonEnvironment");
         File target = new File(targetDir, "mod.lua");
-        if (target.isFile() && !force) return true;
+        File disabledTarget = new File(targetDir, "mod.lua.disabled");
+        File outputTarget = disabledTarget.isFile() && !target.isFile() ? disabledTarget : target;
+        if (outputTarget.isFile() && !force) return true;
         if (!targetDir.isDirectory() && !targetDir.mkdirs()) {
             Toast.makeText(this, "No se pudo crear la carpeta Extra.", Toast.LENGTH_LONG).show();
             return false;
         }
         try (InputStream input = getAssets().open("Extra/DragonEnvironment/mod.lua");
-             FileOutputStream output = new FileOutputStream(target, false)) {
+             FileOutputStream output = new FileOutputStream(outputTarget, false)) {
             byte[] buffer = new byte[8192];
             int count;
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
@@ -357,16 +359,42 @@ public class LauncherActivity extends Activity {
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
 
         if (section == 8) {
-            installBundledExtraModule(false);
+            boolean installed = installBundledExtraModule(false);
+            File extraDir = new File(new File(new File(sharedModsDirectory(), "Extra"), "DragonEnvironment"), "mod.lua");
+            File disabledExtra = new File(extraDir.getParentFile(), "mod.lua.disabled");
+            boolean extraEnabled = extraDir.isFile();
             addSettingNote(content, "Dragon Environment v0.3.2");
             addSettingNote(content, "Ciclo de día y noche, clima dinámico, niebla de profundidad, iluminación solar direccional, partículas 3D con prueba de profundidad y destellos de tormenta.");
             addSettingNote(content, "Ubicación: gamedata/mods/Extra/DragonEnvironment");
-            addImportAction(content, "INSTALAR / ACTUALIZAR MÓDULO", () -> {
-                if (installBundledExtraModule(true)) {
-                    Toast.makeText(this, "Dragon Environment instalado.", Toast.LENGTH_SHORT).show();
-                    showModsPanel(8);
-                }
-            });
+            if (installed) {
+                addSettingNote(content, extraEnabled ? "Estado: ACTIVADO" : "Estado: DESACTIVADO");
+                addImportAction(content, extraEnabled ? "DESACTIVAR MÓDULO" : "ACTIVAR MÓDULO", () -> {
+                    File source = extraEnabled ? extraDir : disabledExtra;
+                    File destination = extraEnabled ? disabledExtra : extraDir;
+                    if (source.isFile() && source.renameTo(destination)) {
+                        Toast.makeText(this, extraEnabled
+                                ? "Dragon Environment desactivado. No se cargará al iniciar el juego."
+                                : "Dragon Environment activado. Se cargará al iniciar el juego.",
+                                Toast.LENGTH_SHORT).show();
+                        showModsPanel(8);
+                    } else {
+                        Toast.makeText(this, "No se pudo cambiar el estado del módulo.", Toast.LENGTH_LONG).show();
+                    }
+                });
+                addImportAction(content, "ACTUALIZAR MÓDULO", () -> {
+                    if (installBundledExtraModule(true)) {
+                        Toast.makeText(this, "Dragon Environment actualizado.", Toast.LENGTH_SHORT).show();
+                        showModsPanel(8);
+                    }
+                });
+            } else {
+                addImportAction(content, "INSTALAR / ACTIVAR MÓDULO", () -> {
+                    if (installBundledExtraModule(true)) {
+                        Toast.makeText(this, "Dragon Environment instalado y activado.", Toast.LENGTH_SHORT).show();
+                        showModsPanel(8);
+                    }
+                });
+            }
         } else {
             addModImportActions(content, section);
         }
