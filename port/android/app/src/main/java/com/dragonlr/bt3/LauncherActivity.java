@@ -252,12 +252,13 @@ public class LauncherActivity extends Activity {
     private void showModsMenu() {
         FrameLayout root = createMenuRoot(true);
         addMenuOption(currentMenuColumn, "Mods", true);
+        addMenuOption(currentMenuColumn, "Optimization", true);
         addMenuOption(currentMenuColumn, "Mods Lua", true);
         addMenuOption(currentMenuColumn, "Texturas", true);
         addMenuOption(currentMenuColumn, "Voces", true);
         addMenuOption(currentMenuColumn, "Escenarios", true);
         addMenuOption(currentMenuColumn, "Musicas", true);
-        TextView note = createPanelText("MODS\\n\\nLa sección Mods queda reservada para el futuro sistema de compatibilidad. Las funciones nativas están disponibles por separado.",
+        TextView note = createPanelText("MODS\\n\\nOptimization es el módulo nativo de rendimiento del motor. Sus controles se gestionan desde este Launcher y reutilizan los ajustes nativos existentes.",
                 15, Color.LTGRAY);
         note.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         note.setGravity(Gravity.TOP);
@@ -1789,6 +1790,7 @@ public class LauncherActivity extends Activity {
             addPreferenceSlider(content, "Opacidad", "touch_opacity", 48, 20, 90, "%");
             addSettingNote(content, "Estos ajustes son exclusivos de la pantalla táctil. Las asignaciones del mando físico y la vibración se configuran en el menú interno, apartado Controls.");
         } else if (category == 5) {
+            addSettingNote(content, "DRAGONOPTIMIZATION · MÓDULO NATIVO. Requiere DragonLR 0.1.39.6-android como versión mínima. Los controles siguientes escriben bt3_settings.txt y son consumidos por el motor nativo C/C++; no se crea una segunda copia de los ajustes.");
             addEngineToggle(content, "Salto de fotogramas", "frame_skip", 1);
             addEngineChoice(content, "Renderizador", "gpu_api", 0,
                     new int[] {0, 1}, new String[] {"Vulkan (recomendado)", "OpenGL ES"});
@@ -1839,6 +1841,10 @@ public class LauncherActivity extends Activity {
     }
 
     private void showSettingsMenu() {
+        showSettingsMenu(1);
+    }
+
+    private void showSettingsMenu(int initialCategory) {
         FrameLayout root = createMenuRoot(true);
         addMenuOption(currentMenuColumn, "Pantalla", true);
         addMenuOption(currentMenuColumn, "Efectos", true);
@@ -1853,10 +1859,14 @@ public class LauncherActivity extends Activity {
         activeSidePanel = null;
         setContentView(root);
         applyImmersiveMode();
-        showSettingsPanel(1);
+        showSettingsPanel(initialCategory);
     }
 
     private void transitionToSettingsMenu() {
+        transitionToSettingsMenu(1);
+    }
+
+    private void transitionToSettingsMenu(int initialCategory) {
         if (transitioning || currentMenuRoot == null) return;
         transitioning = true;
         clearHighlight();
@@ -1864,7 +1874,7 @@ public class LauncherActivity extends Activity {
         outgoingRoot.animate().translationX(-dp(70)).alpha(0f)
                 .setDuration(TRANSITION_OUT_DURATION)
                 .withEndAction(() -> {
-                    showSettingsMenu();
+                    showSettingsMenu(initialCategory);
                     FrameLayout incomingRoot = currentMenuRoot;
                     incomingRoot.setTranslationX(dp(70));
                     incomingRoot.setAlpha(0f);
@@ -1872,6 +1882,43 @@ public class LauncherActivity extends Activity {
                             .setDuration(TRANSITION_IN_DURATION)
                             .withEndAction(() -> transitioning = false).start();
                 }).start();
+    }
+
+    private boolean isOptimizationVersionCompatible() {
+        final String minimum = "0.1.39.6";
+        String installed;
+        try {
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            installed = info.versionName;
+        } catch (Exception error) {
+            DiagnosticsManager.record("No se pudo comprobar la versión de DragonOptimization: " + error.getMessage());
+            return false;
+        }
+        if (installed == null || !installed.contains("-android")) return false;
+        String[] currentParts = installed.split("-", 2)[0].split("\\.");
+        String[] minimumParts = minimum.split("\\.");
+        if (currentParts.length != 4) return false;
+        try {
+            for (int i = 0; i < minimumParts.length; i++) {
+                int current = Integer.parseInt(currentParts[i]);
+                int required = Integer.parseInt(minimumParts[i]);
+                if (current != required) return current > required;
+            }
+            return true;
+        } catch (NumberFormatException error) {
+            return false;
+        }
+    }
+
+    private void openOptimizationModule() {
+        if (!isOptimizationVersionCompatible()) {
+            Toast.makeText(this,
+                    "Optimization requiere DragonLR 0.1.39.6-android o una versión posterior compatible.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        transitionToSettingsMenu(5);
     }
 
     private void showAdvancedMenu() {
@@ -2229,7 +2276,9 @@ public class LauncherActivity extends Activity {
                 && "Avanzado".contentEquals(option.getText())) {
             transitionToAdvancedMenu();
         } else if (menuScreen == 5) {
-            if ("Mods".contentEquals(option.getText())) {
+            if ("Optimization".contentEquals(option.getText())) {
+                openOptimizationModule();
+            } else if ("Mods".contentEquals(option.getText())) {
                 if (activeSidePanel != null) {
                     currentMenuRoot.removeView(activeSidePanel);
                     activeSidePanel = null;
