@@ -407,6 +407,7 @@ s32 StgShadow_Cb(StgColNode *node, StgShadowCtx *ctx);
 f32 StgShadow_CalcAlpha(f32 height);
 void StgShadow_Finish(StgShadowCtx *ctx);
 s32 StgShadow_Collect(s32 zoneIdx, StgColBox *box, s32 max, StgColTri *buf);
+s32 StgRain_Collect(f32 x, f32 y, f32 z, f32 radius, s32 max, f32 *out);
 StgShadowOut *StgShadow_GetOut(void);
 
 /* eft_det_b_b.c */

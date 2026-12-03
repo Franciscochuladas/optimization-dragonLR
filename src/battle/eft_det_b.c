@@ -876,6 +876,43 @@ s32 StgShadow_Collect(s32 zoneIdx, StgColBox *box, s32 max, StgColTri *buf) {
     return ctx.count;
 }
 
+
+/* Rain collision collector: independent of the blob-shadow output and its side effects. */
+typedef struct StgRainCollectCtx { s32 max, count; f32 *out; } StgRainCollectCtx;
+static s32 StgRain_Cb(StgColNode *node, StgRainCollectCtx *ctx) {
+    StgColPoly *poly=ColMesh_GetPoly(gStgColMesh,node->poly);
+    StgColVec v[3];
+    f32 *out;
+    if(poly==NULL||(poly->flags&(STGCOL_POLY_NO_SOLID|STGCOL_POLY_40|STGCOL_POLY_20)))return 0;
+    if(poly->nrm.y>-0.9995f||poly->nrm.x< -0.01f||poly->nrm.x>0.01f||
+       poly->nrm.z< -0.01f||poly->nrm.z>0.01f||ctx->count>=ctx->max)return 0;
+    ColMesh_GetPolyVerts(gStgColMesh,poly,&v[0],&v[1],&v[2]);
+    if(v[0].y-v[1].y>0.01f||v[1].y-v[0].y>0.01f||
+       v[0].y-v[2].y>0.01f||v[2].y-v[0].y>0.01f)return 0;
+    out=&ctx->out[ctx->count*9];
+    out[0]=v[0].x;out[1]=v[0].y;out[2]=v[0].z;
+    out[3]=v[1].x;out[4]=v[1].y;out[5]=v[1].z;
+    out[6]=v[2].x;out[7]=v[2].y;out[8]=v[2].z;
+    ctx->count++;return 1;
+}
+s32 StgRain_Collect(f32 x,f32 y,f32 z,f32 radius,s32 max,f32 *out){
+    StgColVec center;StgColBox box;StgColResult result;StgColZone *zone;
+    StgRainCollectCtx ctx;s32 oldMode,zoneIdx;void *oldMesh;
+    if(out==NULL||max<=0||!BtlStage_IsReady())return 0;
+    if(radius<4.0f)radius=4.0f;if(radius>100.0f)radius=100.0f;
+    memset(&center,0,sizeof(center));center.x=x;center.y=y;center.z=z;center.w=1.0f;
+    zoneIdx=BtlStage_FindZoneNear(-1,&center);if(zoneIdx<0)return 0;
+    zone=BtlStage_GetZone(zoneIdx);if(zone==NULL)return 0;
+    box.min[0]=x-radius;box.max[0]=x+radius;
+    box.min[1]=y-1000.0f;box.max[1]=y+1000.0f;
+    box.min[2]=z-radius;box.max[2]=z+radius;
+    ctx.max=max;ctx.count=0;ctx.out=out;
+    oldMode=gStgColMode;oldMesh=gStgColMesh;
+    StgCol_SetModeAll();StgCol_QueryZone(&result,zone,&box,&ctx,(StgColCb)StgRain_Cb);
+    gStgColMode=oldMode;gStgColMesh=oldMesh;
+    return ctx.count;
+}
+
 /* Output block of the last shadow query. */
 StgShadowOut *StgShadow_GetOut(void) {
     return &gStgShadow;

@@ -150,6 +150,28 @@ static int sEnvParticlesReady;
 static uint64_t sEnvParticlesLastNs;
 static uint32_t sEnvParticleRandom = 0x6D2B79F5u;
 
+#define ENV_RIPPLE_MAX 24
+#define ENV_RIPPLE_TRI_MAX 128
+#define ENV_RIPPLE_VIEWS 4
+typedef struct EnvRipple { float x, y, z, age, life, size; unsigned flip; int active; } EnvRipple;
+typedef struct EnvRippleView {
+    float triangles[ENV_RIPPLE_TRI_MAX][9];
+    int triangleCount;
+    float camera[3];
+    uint64_t queryNs, lastNs;
+    float spawnAccumulator;
+    EnvRipple ripples[ENV_RIPPLE_MAX];
+} EnvRippleView;
+static EnvRippleView sEnvRippleViews[ENV_RIPPLE_VIEWS];
+static GsTex sEnvRippleTexture;
+static GsBackend *sEnvRippleBackend;
+static uint32_t sEnvRippleRandom = 0xA341316Cu;
+extern int StgRain_Collect(float x, float y, float z, float radius, int maxTriangles, float *outTriangles);
+static float env_ripple_random(void) {
+    sEnvRippleRandom = sEnvRippleRandom * 1664525u + 1013904223u;
+    return (float)(sEnvRippleRandom >> 8) * (1.0f / 16777216.0f);
+}
+
 static float env_particle_random(void) {
     sEnvParticleRandom = sEnvParticleRandom * 1664525u + 1013904223u;
     return (float)(sEnvParticleRandom >> 8) * (1.0f / 16777216.0f);
@@ -261,8 +283,7 @@ static void environment_particles_append(void) {
     int isSnow, sceneEnabled, glassEnabled, glassSnow, glassCount, particleQuality;
 
     if (sBackend == NULL || !PortEnvironment_Read(&env) || !env.enabled ||
-        (env.weather != PORT_ENV_WEATHER_RAIN && env.weather != PORT_ENV_WEATHER_STORM &&
-         env.weather != PORT_ENV_WEATHER_SNOW) || env.weather_intensity < 0.05f || gGsMainFbp < 0) {
+        env.weather != PORT_ENV_WEATHER_SNOW || env.weather_intensity < 0.05f || gGsMainFbp < 0) {
         return;
     }
 
@@ -953,6 +974,202 @@ static GsTex tbo_upload(uint32_t *px, uint32_t w, uint32_t h) {
         sBackend->texUpload(tex, k, lw[k], lh[k], GS_TEXFMT_RGBA8, lv[k], lw[k] * lh[k] * 4);
     }
     return tex;
+}
+
+
+/* One 8x8 atlas: convert its PNG alpha to the GS convention (128 = opaque), then cache on this backend. */
+static GsTex environment_ripple_texture(void) {
+    static const char rel[] = "Extra/DragonEnvironment/Effects/rain_ripples_loop_sheet_2048.png";
+    char path[1024];
+    const char *base = SDL_GetBasePath();
+    SDL_Surface *png = NULL, *rgba = NULL;
+    uint32_t *pixels, x, y;
+    GsTex tex;
+    if (sBackend == NULL || sBackend->texSlotsLeft() <= 0) return 0;
+    if (sEnvRippleBackend != sBackend) { sEnvRippleTexture = 0; sEnvRippleBackend = sBackend; }
+    if (sEnvRippleTexture != 0) return sEnvRippleTexture;
+    if (base != NULL) {
+        snprintf(path, sizeof(path), "%s%s", base, rel);
+        png = SDL_LoadPNG(path);
+    }
+    if (png == NULL) png = SDL_LoadPNG(rel);
+    if (png == NULL) {
+        snprintf(path, sizeof(path), "port/android/app/src/main/assets/%s", rel);
+        png = SDL_LoadPNG(path);
+    }
+    if (png == NULL) { fprintf(stderr, "bt3: rain ripples: missing %s\n", rel); return 0; }
+    rgba = SDL_ConvertSurface(png, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(png);
+    if (rgba == NULL || rgba->w != 2048 || rgba->h != 2048) {
+        fprintf(stderr, "bt3: rain ripples: atlas must be 2048x2048\n");
+        if (rgba != NULL) SDL_DestroySurface(rgba);
+        return 0;
+    }
+    pixels = (uint32_t *)malloc((size_t)2048 * 2048 * 4);
+    if (pixels == NULL) { SDL_DestroySurface(rgba); return 0; }
+    for (y = 0; y < 2048; y++) {
+        const uint8_t *row = (const uint8_t *)rgba->pixels + (size_t)y * rgba->pitch;
+        for (x = 0; x < 2048; x++) {
+            const uint8_t *c = row + (size_t)x * 4;
+            uint32_t a = ((uint32_t)c[3] * 128u + 127u) / 255u;
+            pixels[(size_t)y * 2048 + x] = (uint32_t)c[0] | ((uint32_t)c[1] << 8) |
+                                            ((uint32_t)c[2] << 16) | (a << 24);
+        }
+    }
+    SDL_DestroySurface(rgba);
+    tex = tbo_upload(pixels, 2048, 2048);
+    if (tex != 0) { sEnvRippleTexture = tex; fprintf(stderr, "bt3: rain ripples: loaded 64-frame ground atlas\n"); }
+    return tex;
+}
+
+static void environment_ripple_spawn(EnvRippleView *view) {
+    int i, slot = 0;
+    float b, root, a;
+    const float *t;
+    EnvRipple *r;
+    if (view->triangleCount <= 0) return;
+    for (i = 0; i < ENV_RIPPLE_MAX; i++) {
+        if (!view->ripples[i].active) { slot = i; break; }
+        if (view->ripples[i].age / view->ripples[i].life >
+            view->ripples[slot].age / view->ripples[slot].life) slot = i;
+    }
+    t = view->triangles[(int)(env_ripple_random() * (float)view->triangleCount)];
+    root = sqrtf(env_ripple_random()); b = env_ripple_random(); a = 1.0f - root;
+    r = &view->ripples[slot];
+    r->x = a*t[0] + root*(1.0f-b)*t[3] + root*b*t[6];
+    r->y = a*t[1] + root*(1.0f-b)*t[4] + root*b*t[7] - 0.025f;
+    r->z = a*t[2] + root*(1.0f-b)*t[5] + root*b*t[8];
+    r->age = 0.0f; r->life = 0.82f + env_ripple_random()*0.38f;
+    r->size = 0.85f + env_ripple_random()*1.15f;
+    r->flip = (unsigned)(env_ripple_random()*4.0f); r->active = 1;
+}
+
+/* 3D impacts use actual collision triangles and the stage depth buffer, never screen-space rectangles. */
+static void environment_ground_ripples_append(void) {
+    PortEnvironmentState env;
+    EnvParticleView views[ENV_RIPPLE_VIEWS];
+    GsDraw draws[ENV_RIPPLE_VIEWS];
+    Vu0Uniform uniforms[ENV_RIPPLE_VIEWS];
+    uint64_t now = SDL_GetTicksNS();
+    uint32_t baseVerts = gsVuVertCount, baseIndices = gsVuIdxCount;
+    int viewCount = 0, lastWorld = -1, drawCount = 0, i, j, insertAt, pipeline;
+    if (sBackend == NULL || !PortEnvironment_Read(&env) || !env.enabled ||
+        (env.weather != PORT_ENV_WEATHER_RAIN && env.weather != PORT_ENV_WEATHER_STORM) ||
+        env.weather_intensity < 0.05f || gGsMainFbp < 0) return;
+    if (environment_ripple_texture() == 0) return;
+    pipeline = sBackend->pipeGet(69u | (2u << 10) | (15u << 16) | (2u << 20) | (1u << 23));
+    if (pipeline < 0) return;
+    memset(views, 0, sizeof(views));
+    for (i = 0; i < (int)gsDrawCount; i++) {
+        const GsDraw *d = &gsDraws[i];
+        if (d->target < 0 || d->target >= gsTargetCount ||
+            gsTargets[d->target].fbp != (uint32_t)gGsMainFbp) continue;
+        if (d->vu != 0) lastWorld = i;
+        if (d->vu != 2 || d->uniform < 0 || (uint32_t)d->uniform >= gsVuUniCount ||
+            d->scissor[2] <= 0 || d->scissor[3] <= 0) continue;
+        for (j = 0; j < viewCount; j++)
+            if (views[j].target == d->target &&
+                memcmp(views[j].scissor, d->scissor, sizeof(d->scissor)) == 0) break;
+        if (j == viewCount && viewCount < ENV_RIPPLE_VIEWS) {
+            views[j].target = d->target;
+            memcpy(views[j].scissor, d->scissor, sizeof(d->scissor));
+            viewCount++;
+        }
+        if (j < viewCount) views[j].uniform = d->uniform;
+    }
+    if (viewCount == 0 || lastWorld < 0) return;
+    for (i = 0; i < viewCount; i++) {
+        EnvRippleView *state = &sEnvRippleViews[i];
+        const Vu0Uniform *camera = &gsVuUni[views[i].uniform];
+        Vu0Uniform u;
+        float inv[16], cx, cy, cz, dt;
+        int p, active = 0;
+        if (!env_matrix_inverse(camera->screen, inv) || fabsf(inv[11]) < 1.0e-6f) continue;
+        cx=inv[8]/inv[11]; cy=inv[9]/inv[11]; cz=inv[10]/inv[11];
+        if (!isfinite(cx) || !isfinite(cy) || !isfinite(cz)) continue;
+        if (state->queryNs == 0 || now < state->queryNs || now-state->queryNs >= 500000000ull ||
+            (cx-state->camera[0])*(cx-state->camera[0]) +
+            (cy-state->camera[1])*(cy-state->camera[1]) +
+            (cz-state->camera[2])*(cz-state->camera[2]) > 144.0f) {
+            state->triangleCount = StgRain_Collect(cx,cy,cz,48.0f,ENV_RIPPLE_TRI_MAX,&state->triangles[0][0]);
+            state->camera[0]=cx; state->camera[1]=cy; state->camera[2]=cz; state->queryNs=now;
+        }
+        dt = state->lastNs == 0 || now < state->lastNs ? 0.0f : (float)(now-state->lastNs)/1000000000.0f;
+        state->lastNs=now; if (dt>0.05f) dt=0.05f;
+        for (p=0;p<ENV_RIPPLE_MAX;p++) if (state->ripples[p].active) {
+            state->ripples[p].age += dt;
+            if (state->ripples[p].age >= state->ripples[p].life) state->ripples[p].active=0;
+            else active++;
+        }
+        if (state->triangleCount <= 0) continue;
+        if (active==0 && state->queryNs==now) for (p=0;p<8;p++) environment_ripple_spawn(state);
+        state->spawnAccumulator += dt * (env.weather==PORT_ENV_WEATHER_STORM?27.0f:16.0f) *
+                                  (0.25f+env.weather_intensity*0.75f);
+        while (state->spawnAccumulator>=1.0f) {
+            environment_ripple_spawn(state); state->spawnAccumulator-=1.0f;
+        }
+        active=0;
+        for (p=0;p<ENV_RIPPLE_MAX;p++) if (state->ripples[p].active) active++;
+        if (active==0) continue;
+        if (gsVuVertCount+(uint32_t)active*6u>MAX_VU_VERTS ||
+            gsVuIdxCount+(uint32_t)active*6u>MAX_VU_IDX ||
+            gsVuUniCount+(uint32_t)drawCount+1u>MAX_VU_UNIFORMS ||
+            gsDrawCount+(uint32_t)drawCount+1u>MAX_DRAWS) {
+            gsVuVertCount=baseVerts; gsVuIdxCount=baseIndices; return;
+        }
+        u=*camera;
+        {
+            uint32_t first=gsVuIdxCount;
+            for (p=0;p<ENV_RIPPLE_MAX;p++) {
+                const EnvRipple *r=&state->ripples[p];
+                float progress,half,fade,alpha,u0,u1,v0,v1,q[6][4];
+                int frame,col,row,k;
+                if (!r->active) continue;
+                progress=r->age/r->life; if(progress<0.0f)progress=0.0f; if(progress>1.0f)progress=1.0f;
+                frame=(int)(progress*64.0f); if(frame>63)frame=63;
+                col=frame&7; row=frame>>3;
+                u0=col*0.125f+0.00035f; u1=(col+1)*0.125f-0.00035f;
+                v0=row*0.125f+0.00035f; v1=(row+1)*0.125f-0.00035f;
+                if(r->flip&1u){float t=u0;u0=u1;u1=t;}
+                if(r->flip&2u){float t=v0;v0=v1;v1=t;}
+                half=r->size*(0.58f+0.38f*progress);
+                fade=progress<0.12f?0.55f+progress*3.75f:1.0f-(progress-0.12f)*0.62f;
+                if(fade<0.12f)fade=0.12f; alpha=128.0f*fade*0.82f;
+                q[0][0]=r->x-half;q[0][1]=r->z-half;q[0][2]=u0;q[0][3]=v0;
+                q[1][0]=r->x+half;q[1][1]=r->z-half;q[1][2]=u1;q[1][3]=v0;
+                q[2][0]=r->x+half;q[2][1]=r->z+half;q[2][2]=u1;q[2][3]=v1;
+                q[3][0]=r->x-half;q[3][1]=r->z-half;q[3][2]=u0;q[3][3]=v0;
+                q[4][0]=r->x+half;q[4][1]=r->z+half;q[4][2]=u1;q[4][3]=v1;
+                q[5][0]=r->x-half;q[5][1]=r->z+half;q[5][2]=u0;q[5][3]=v1;
+                for(k=0;k<6;k++){
+                    float *v=&gsVuVerts[(size_t)gsVuVertCount*12];
+                    v[0]=q[k][0];v[1]=r->y;v[2]=q[k][1];v[3]=1.0f;
+                    v[4]=255.0f;v[5]=255.0f;v[6]=255.0f;v[7]=alpha;
+                    v[8]=q[k][2];v[9]=q[k][3];v[10]=1.0f;v[11]=0.0f;
+                    gsVuIdx[gsVuIdxCount++]=gsVuVertCount++;
+                }
+            }
+            memset(&draws[drawCount],0,sizeof(draws[drawCount]));
+            draws[drawCount].vu=2; draws[drawCount].uniform=(int)gsVuUniCount+drawCount;
+            draws[drawCount].first=first; draws[drawCount].count=gsVuIdxCount-first;
+            draws[drawCount].target=views[i].target; draws[drawCount].tex=sEnvRippleTexture;
+            draws[drawCount].sampler=1; draws[drawCount].pipeline=pipeline;
+            draws[drawCount].mode[0]=1; draws[drawCount].mode[1]=0; draws[drawCount].mode[2]=1;
+            memcpy(draws[drawCount].scissor,views[i].scissor,sizeof(draws[drawCount].scissor));
+            uniforms[drawCount]=u; drawCount++;
+        }
+    }
+    if(drawCount==0)return;
+    insertAt=lastWorld+1;
+    if(insertAt<0||insertAt>(int)gsDrawCount){gsVuVertCount=baseVerts;gsVuIdxCount=baseIndices;return;}
+    memmove(&gsDraws[insertAt+drawCount],&gsDraws[insertAt],
+            (gsDrawCount-(uint32_t)insertAt)*sizeof(GsDraw));
+    for(i=0;i<drawCount;i++){
+        gsVuUni[gsVuUniCount++]=uniforms[i]; gsDraws[insertAt+i]=draws[i];
+        gsTargets[draws[i].target].draws++;
+        gsTargets[draws[i].target].gen=gGsPageGen[gsTargets[draws[i].target].fbp&511];
+    }
+    gsDrawCount+=(uint32_t)drawCount;
 }
 
 /* The lines of letters (gs/tbo_text.c): each place's texture and what it shows; a texture drawn in this frame is
@@ -5863,7 +6080,7 @@ void GsGpu_FrameEnd(void) {
                     sInterpSaved.tdraws[i] = gsTargets[i].draws;
                 }
             }
-            if (gsInterp == 0) environment_particles_append();
+            if (gsInterp == 0) { environment_particles_append(); environment_ground_ripples_append(); }
             t1 = gpu_now();
             backend_frame_end();
             interp_cost(gpu_now() - t1);
