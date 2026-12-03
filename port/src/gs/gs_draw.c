@@ -5761,6 +5761,7 @@ static void interp_show(int step) {
            pictures keep coming at the same rate: a frame counter's lows, and a display that follows the pictures'
            rate (G-Sync, FreeSync), no longer see a tick's worth of nothing at every cut. */
         uint64_t t0 = gpu_now();
+        environment_ground_ripples_append();
         backend_frame_end();
         interp_cost(gpu_now() - t0);
         interp_present_log(step < sInterpSteps ? 'D' : 'R');
@@ -5788,6 +5789,7 @@ static void interp_show(int step) {
         gsVuUni = sInterpBlend;
         if (getenv("BT3_INTERP_REALONLY") == NULL) { /* (testing: only the ticks' real pictures are shown, numbered as without in-between pictures) */
             uint64_t t0 = gpu_now();
+            environment_ground_ripples_append();
             backend_frame_end();
             interp_cost(gpu_now() - t0);
         } else {
@@ -5803,6 +5805,7 @@ static void interp_show(int step) {
         interp_wall_real();
         {
             uint64_t t0 = gpu_now();
+            environment_ground_ripples_append();
             backend_frame_end();
             interp_cost(gpu_now() - t0);
         }
@@ -6084,7 +6087,8 @@ void GsGpu_FrameEnd(void) {
                     sInterpSaved.tdraws[i] = gsTargets[i].draws;
                 }
             }
-            if (gsInterp == 0) { environment_particles_append(); environment_ground_ripples_append(); }
+            if (gsInterp == 0) environment_particles_append();
+            environment_ground_ripples_append();
             t1 = gpu_now();
             backend_frame_end();
             interp_cost(gpu_now() - t1);
