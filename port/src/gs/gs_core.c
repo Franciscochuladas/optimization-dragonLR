@@ -802,6 +802,10 @@ static void transfer_data(const uint8_t *p, uint32_t bytes) {
     }
     bits = (uint32_t)Gs_PsmBits(dpsm);
     total = gs.tw * gs.th;
+    /* Empty or already-completed IMAGE chunks cannot modify VRAM; avoid needlessly invalidating its pages. */
+    if (bytes == 0 || gs.tpos >= total) {
+        return;
+    }
     /* The formats textures and palettes come in, a row at a time with the tables (the game uploads the stage's
        textures again and again in every frame: this loop was a quarter of the renderer's time). The same writes
        as vram_rw makes. */
