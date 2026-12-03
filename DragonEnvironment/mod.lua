@@ -209,7 +209,7 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
 
     local weather_enabled = setting("weather_enabled", CONFIG.weather.enabled)
     if not weather_enabled then native_weather, intensity = "clear", 0.0 end
-    local fog_density = weather_enabled and (weather_name == "fog" and 0.42
+    local fog_density = weather_enabled and (weather_name == "fog" and 1.0
         or weather_name == "cloudy" and 0.07
         or weather_name == "rain" and 0.035
         or weather_name == "storm" and 0.08
@@ -237,7 +237,8 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
         }
         sun = { r = 0.0, g = 0.0, b = 0.0 }
     end
-    fog_density = fog_density * strength
+    -- Dense fog should remain strong even when general visual effects are reduced.
+    fog_density = fog_density * (weather_name == "fog" and math.max(strength, 0.85) or strength)
 
     -- A storm flash is a short scene-wide light pulse, not a screen overlay.
     -- The native vertex shaders already apply the ambient multiplier to world geometry.
@@ -261,9 +262,10 @@ local function native_environment_state(hour, phase, weather_name, enabled, ligh
         fog = {
             color = lightning_strength > 0.0
                 and { r = 0.78, g = 0.84, b = 0.96 }
+                or weather_name == "fog" and { r = 0.56, g = 0.61, b = 0.66 }
                 or { r = 0.62, g = 0.68, b = 0.74 },
-            start = 120.0,
-            finish = 900.0,
+            start = weather_name == "fog" and 12.0 or 120.0,
+            finish = weather_name == "fog" and 180.0 or 900.0,
             density = fog_density,
         },
         weather = native_weather,
