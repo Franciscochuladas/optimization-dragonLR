@@ -251,20 +251,12 @@ public class LauncherActivity extends Activity {
 
     private void showModsMenu() {
         FrameLayout root = createMenuRoot(true);
-        addMenuOption(currentMenuColumn, "Mods", true);
-        addMenuOption(currentMenuColumn, "Optimization", true);
+        addMenuOption(currentMenuColumn, "Extra", true);
         addMenuOption(currentMenuColumn, "Mods Lua", true);
         addMenuOption(currentMenuColumn, "Texturas", true);
         addMenuOption(currentMenuColumn, "Voces", true);
         addMenuOption(currentMenuColumn, "Escenarios", true);
         addMenuOption(currentMenuColumn, "Musicas", true);
-        TextView note = createPanelText("MODS\\n\\nOptimization es el módulo nativo de rendimiento del motor. Sus controles se gestionan desde este Launcher y reutilizan los ajustes nativos existentes.",
-                15, Color.LTGRAY);
-        note.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        note.setGravity(Gravity.TOP);
-        note.setPadding(0, dp(22), dp(20), 0);
-        currentMenuColumn.addView(note, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         currentMenuRoot = root;
         menuScreen = 5;
         activePanel = 0;
@@ -1884,43 +1876,6 @@ public class LauncherActivity extends Activity {
                 }).start();
     }
 
-    private boolean isOptimizationVersionCompatible() {
-        final String minimum = "0.1.39.6";
-        String installed;
-        try {
-            android.content.pm.PackageInfo info =
-                    getPackageManager().getPackageInfo(getPackageName(), 0);
-            installed = info.versionName;
-        } catch (Exception error) {
-            DiagnosticsManager.record("No se pudo comprobar la versión de DragonOptimization: " + error.getMessage());
-            return false;
-        }
-        if (installed == null || !installed.contains("-android")) return false;
-        String[] currentParts = installed.split("-", 2)[0].split("\\.");
-        String[] minimumParts = minimum.split("\\.");
-        if (currentParts.length != 4) return false;
-        try {
-            for (int i = 0; i < minimumParts.length; i++) {
-                int current = Integer.parseInt(currentParts[i]);
-                int required = Integer.parseInt(minimumParts[i]);
-                if (current != required) return current > required;
-            }
-            return true;
-        } catch (NumberFormatException error) {
-            return false;
-        }
-    }
-
-    private void openOptimizationModule() {
-        if (!isOptimizationVersionCompatible()) {
-            Toast.makeText(this,
-                    "Optimization requiere DragonLR 0.1.39.6-android o una versión posterior compatible.",
-                    Toast.LENGTH_LONG).show();
-            return;
-        }
-        transitionToSettingsMenu(5);
-    }
-
     private void showAdvancedMenu() {
         FrameLayout root = createMenuRoot(true);
         addMenuOption(currentMenuColumn, "Info", true);
@@ -2276,9 +2231,7 @@ public class LauncherActivity extends Activity {
                 && "Avanzado".contentEquals(option.getText())) {
             transitionToAdvancedMenu();
         } else if (menuScreen == 5) {
-            if ("Optimization".contentEquals(option.getText())) {
-                openOptimizationModule();
-            } else if ("Mods".contentEquals(option.getText())) {
+            if ("Extra".contentEquals(option.getText())) {
                 if (activeSidePanel != null) {
                     currentMenuRoot.removeView(activeSidePanel);
                     activeSidePanel = null;
