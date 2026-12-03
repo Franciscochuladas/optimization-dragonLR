@@ -409,6 +409,178 @@ static size_t image_bytes(const TexPackImage *img) {
     return n;
 }
 
+
+/*
+ * Persistent cache for decoded replacement textures only.
+ *
+ * This stores the already-decoded pixels/mip levels of a texture-pack file. It does
+ * not cache GS memory, meshes, animation, collision, render targets, or any stage
+ * destruction state. The live GS texture hash is still calculated on every lookup,
+ * so a destroyed/changed stage surface cannot be restored from this cache.
+ */
+extern int Port_Setting(const char *name, int def);
+
+#define TEXPACK_CACHE_VERSION 1
+#define TEXPACK_CACHE_LIMIT ((size_t)512 << 20)
+
+typedef struct TexPackCacheHeader {
+    char magic[8];
+    uint32_t version, w, h, format, levels;
+    uint32_t bytes[TEXPACK_MAX_LEVELS];
+    uint64_t checksum;
+} TexPackCacheHeader;
+
+static int cache_image_valid(const TexPackCacheHeader *h, size_t *total) {
+    uint32_t level;
+    size_t sum = 0;
+    if (h->version != TEXPACK_CACHE_VERSION || h->w == 0 || h->h == 0 ||
+        h->w > 8192 || h->h > 8192 || h->format > 3 ||
+        h->levels == 0 || h->levels > TEXPACK_MAX_LEVELS) {
+        return 0;
+    }
+    for (level = 0; level < h->levels; level++) {
+        uint32_t w = h->w >> level ? h->w >> level : 1;
+        uint32_t height = h->h >> level ? h->h >> level : 1;
+        size_t expected;
+        if (h->format == 0) {
+            expected = (size_t)w * height * 4;
+        } else {
+            size_t block = h->format == 1 ? 8 : 16;
+            expected = (size_t)((w + 3) / 4) * ((height + 3) / 4) * block;
+        }
+        if (expected > UINT32_MAX || h->bytes[level] != expected ||
+            sum > TEXPACK_CACHE_LIMIT - expected) {
+            return 0;
+        }
+        sum += expected;
+    }
+    if (sum == 0 || sum > TEXPACK_CACHE_LIMIT) return 0;
+    *total = sum;
+    return 1;
+}
+
+static int cache_read(const char *cachePath, TexPackImage *img) {
+    TexPackCacheHeader h;
+    FILE *fp = fopen(cachePath, "rb");
+    uint8_t *pixels;
+    size_t total, at = 0;
+    uint32_t level;
+    int ok = 0;
+    if (fp == NULL) return 0;
+    memset(&h, 0, sizeof(h));
+    if (fread(&h, 1, sizeof(h), fp) != sizeof(h) ||
+        memcmp(h.magic, "BT3TC01", 7) != 0 || !cache_image_valid(&h, &total)) {
+        goto done;
+    }
+    pixels = SDL_malloc(total);
+    if (pixels == NULL) goto done;
+    for (level = 0; level < h.levels; level++) {
+        if (fread(pixels + at, 1, h.bytes[level], fp) != h.bytes[level]) {
+            SDL_free(pixels);
+            goto done;
+        }
+        at += h.bytes[level];
+    }
+    if (fgetc(fp) != EOF || XXH3_64bits(pixels, total) != h.checksum) {
+        SDL_free(pixels);
+        goto done;
+    }
+    img->file = pixels;
+    img->w = h.w;
+    img->h = h.h;
+    img->format = (int)h.format;
+    img->levels = (int)h.levels;
+    at = 0;
+    for (level = 0; level < h.levels; level++) {
+        img->data[level] = pixels + at;
+        img->bytes[level] = h.bytes[level];
+        at += h.bytes[level];
+    }
+    ok = 1;
+done:
+    fclose(fp);
+    return ok;
+}
+
+static void cache_write(const char *cachePath, const TexPackImage *img) {
+    TexPackCacheHeader h;
+    char tempPath[1024];
+    uint8_t *pixels;
+    size_t total = image_bytes(img), at = 0;
+    uint32_t level;
+    FILE *fp;
+    if (total == 0 || total > TEXPACK_CACHE_LIMIT ||
+        img->levels <= 0 || img->levels > TEXPACK_MAX_LEVELS ||
+        SDL_CreateDirectory("texture_cache") == 0) {
+        /* SDL_CreateDirectory may report that the directory already exists. */
+        SDL_PathInfo info;
+        if (!SDL_GetPathInfo("texture_cache", &info) || info.type != SDL_PATHTYPE_DIRECTORY) return;
+    }
+    pixels = SDL_malloc(total);
+    if (pixels == NULL) return;
+    memset(&h, 0, sizeof(h));
+    memcpy(h.magic, "BT3TC01", 7);
+    h.version = TEXPACK_CACHE_VERSION;
+    h.w = img->w;
+    h.h = img->h;
+    h.format = (uint32_t)img->format;
+    h.levels = (uint32_t)img->levels;
+    for (level = 0; level < h.levels; level++) {
+        if (img->bytes[level] > total - at) {
+            SDL_free(pixels);
+            return;
+        }
+        h.bytes[level] = img->bytes[level];
+        memcpy(pixels + at, img->data[level], img->bytes[level]);
+        at += img->bytes[level];
+    }
+    if (at != total) {
+        SDL_free(pixels);
+        return;
+    }
+    h.checksum = XXH3_64bits(pixels, total);
+    if (snprintf(tempPath, sizeof(tempPath), "%s.tmp", cachePath) >= (int)sizeof(tempPath)) {
+        SDL_free(pixels);
+        return;
+    }
+    fp = fopen(tempPath, "wb");
+    if (fp != NULL) {
+        int saved = fwrite(&h, 1, sizeof(h), fp) == sizeof(h) &&
+                    fwrite(pixels, 1, total, fp) == total && fflush(fp) == 0;
+        if (fclose(fp) != 0) saved = 0;
+        if (!saved || rename(tempPath, cachePath) != 0) remove(tempPath);
+    }
+    SDL_free(pixels);
+}
+
+static int load_cached(const char *path, TexPackImage *img) {
+    static int enabled = -1;
+    void *source;
+    size_t sourceSize = 0;
+    uint64_t pathHash, sourceHash, key;
+    char cachePath[1024];
+    int ok;
+    if (enabled < 0) enabled = Port_Setting("tex_cache", 0) != 0;
+    if (!enabled) return load(path, img);
+
+    /* Hash the actual source bytes so changed/replaced pack files cannot reuse stale pixels. */
+    source = SDL_LoadFile(path, &sourceSize);
+    if (source == NULL) return load(path, img);
+    pathHash = XXH3_64bits(path, strlen(path));
+    sourceHash = XXH3_64bits(source, sourceSize);
+    key = pathHash ^ (sourceHash + 0x9E3779B97F4A7C15ull + (pathHash << 6) + (pathHash >> 2));
+    SDL_free(source);
+    if (snprintf(cachePath, sizeof(cachePath), "texture_cache/%016llx.tpc",
+                 (unsigned long long)key) >= (int)sizeof(cachePath)) {
+        return load(path, img);
+    }
+    memset(img, 0, sizeof(*img));
+    if (cache_read(cachePath, img)) return 1;
+    ok = load(path, img);
+    if (ok) cache_write(cachePath, img);
+    return ok;
+}
+
 /* Called with sLock held: a file read, into its entry */
 static void store(uint32_t id, int ok, const TexPackImage *img) {
     Entry *e = &sEntries[id];
@@ -436,7 +608,7 @@ static int SDLCALL reader(void *unused) {
         }
         id = sQueue[sTail++ & (QUEUE - 1)];
         SDL_UnlockMutex(sLock);
-        ok = load(sEntries[id].path, &img);
+        ok = load_cached(sEntries[id].path, &img);
         SDL_LockMutex(sLock);
         store(id, ok, &img);
         SDL_UnlockMutex(sLock);
