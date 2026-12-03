@@ -487,6 +487,54 @@ s32 BtlLoad_StepChara(BtlJob *job) {
     return 0;
 }
 
+/* Job: progressively stages reserve fighters while the initial loading screen is still active.
+   One character's three files are queued at a time, keeping FILE_REQ_MAX and heap pressure bounded. */
+s32 BtlLoad_StepPreload(BtlJob *job) {
+    s32 count, member, active, chara, costume, variant, model, anim0, anim1, handle;
+
+    if (job->state == 1) {
+        if (!File_UpdateRequests()) {
+            return 0;
+        }
+        BtlRes_PreloadComplete(job->chara);
+        job->state = 0;
+        return 0;
+    }
+
+    while (job->side < 2) {
+        count = BattleSide_GetMemberCount(job->side);
+        if (job->costume >= count) {
+            job->side++;
+            job->costume = 0;
+            continue;
+        }
+        member = job->costume++;
+        active = BtlSide_GetActiveMember(job->side);
+        if (member == active) {
+            continue;
+        }
+
+        chara = BattleSide_GetMemberChara(job->side, member);
+        costume = BattleSide_GetMemberCostume(job->side, member);
+        variant = BattleSide_GetMemberVariant(job->side, member);
+        if (chara < 0) {
+            continue;
+        }
+        model = chara * 10 + costume + (variant != 0 ? BTL_FILE_CHARA + 4 : BTL_FILE_CHARA);
+        anim0 = chara * 10 + BTL_FILE_CHARA + 8;
+        anim1 = chara * 10 + BTL_FILE_CHARA + 9;
+        handle = BtlRes_PreloadChara(model, anim0, anim1);
+        if (handle >= 0) {
+            job->chara = handle;
+            job->state = 1;
+            return 0;
+        }
+    }
+
+    BtlJob_Free(job);
+    return 1;
+}
+
 /* Job: the first load of a battle. */
 s32 BtlLoad_StepInitial(BtlJob *job) {
     BattleRes *res = BATTLE_RES;
@@ -607,6 +655,11 @@ s32 BtlLoad_StepInitial(BtlJob *job) {
             }
         }
         BtlJob_Free(job);
+        job = BtlJob_Alloc();
+        if (job != NULL) {
+            job->step = BtlLoad_StepPreload;
+            Job_Push((Job *)job);
+        }
         return 1;
     case 0x5A:
         res->script = File_Request3(job->kind + BTL_FILE_SCRIPT, NULL, 0);
