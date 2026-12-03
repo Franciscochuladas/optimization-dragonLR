@@ -1323,7 +1323,8 @@ static void video_tab(PortVideo &v) {
         snprintf(label, sizeof(label), "%.2fx  (%d x %d)", (float)v.scale / 4.0f, 512 * v.scale / 4, 448 * v.scale / 4);
     }
     if (ImGui::BeginCombo("Internal resolution", label)) {
-        for (int q = 1; q <= 16; q++) {
+        for (int q = 1; q <= 32; q++) {
+            if (q > 16 && q % 4 != 0) continue;
             if (q % 4 == 0) {
                 snprintf(label, sizeof(label), "%dx  (%d x %d)", q / 4, 512 * q / 4, 448 * q / 4);
             } else {
@@ -1333,7 +1334,7 @@ static void video_tab(PortVideo &v) {
         }
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("How finely the game is drawn. 1x is the PlayStation 2's own resolution.\nQuarter-step scales from 0.25x to 4x are available. Below 1x uses less video memory but looks less sharp.");
+    ImGui::SetItemTooltip("How finely the game is drawn. 1x is the PlayStation 2's own resolution.\nQuarter-step scales from 0.25x to 4x are available, followed by the original 5x to 8x options. Below 1x uses less video memory but looks less sharp.");
     for (int i = 1; i < (int)(sizeof(aspects) / sizeof(aspects[0])); i++) {
         if (abs(aspects[i].milli - v.aspectMilli) < abs(aspects[best].milli - v.aspectMilli)) { best = i; }
     }
