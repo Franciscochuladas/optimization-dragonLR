@@ -87,8 +87,17 @@ void main() {
     if (u.environment.w > 0.5 && (u.misc.w <= 1.0 || u.misc.w == 5.0)) vColor.rgb *= u.environment.rgb;
     vFogColor = u.fogColor;
     vFogParams = vec4(u.fogRange.xyz, u.fogRange.w * u.environment.w);
-    vWorldPos = mix(pb, pa, w);
-    vWorldNormal = normalize(mix(mat3(u.boneB) * inNormal.xyz, mat3(u.boneA) * inNormal.xyz, w));
-    vSunDirection = u.sunDirection.xyz;
     vSunColor = vec4(u.sunColor.rgb, u.sunColor.w * (u.misc.w <= 1.0 ? 1.0 : 0.0));
+    /* The fragment shader only reads the world-space basis when directional sunlight is active
+       and this is one of the two model layers. Avoid two bone-matrix transforms and a normalize
+       for debris, shadows, rim-light passes, and scenes with sunlight disabled. */
+    if (vSunColor.w > 0.5 && u.fogColor.a < 0.5) {
+        vWorldPos = mix(pb, pa, w);
+        vWorldNormal = normalize(mix(mat3(u.boneB) * inNormal.xyz, mat3(u.boneA) * inNormal.xyz, w));
+        vSunDirection = u.sunDirection.xyz;
+    } else {
+        vWorldPos = vec3(0.0);
+        vWorldNormal = vec3(0.0);
+        vSunDirection = vec3(0.0);
+    }
 }
